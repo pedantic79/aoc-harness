@@ -1,4 +1,4 @@
-use crate::{Error, Invocation, Options, Registry, RunFormat, Solution};
+use crate::{share_input, Error, Invocation, Options, Registry, RunFormat, Solution};
 use serde_json::{json, Value};
 use std::{
     collections::BTreeMap,
@@ -12,6 +12,7 @@ struct Completed<'a> {
     answer: String,
     generator: Duration,
     solver: Duration,
+    shared: bool,
 }
 
 fn disagreements(results: &[Completed<'_>]) -> Vec<Value> {
@@ -99,24 +100,27 @@ impl Registry {
         let mut solver = Duration::ZERO;
 
         let start = Instant::now();
-        for solution in selected {
-            match (solution.run)(&inputs[&solution.day]) {
+        share_input(
+            selected,
+            inputs,
+            |solution, shared, last| match (solution.run)(shared, last) {
                 Ok(invocation) => {
                     generator += invocation.generator;
                     solver += invocation.solver;
-                    invocations.push((*solution, invocation));
+                    invocations.push((solution, invocation));
+                    true
                 }
                 Err(error) => {
                     generator += error.generator;
                     solver += error.solver;
                     failure = Some((
-                        *solution,
+                        solution,
                         error.context(solution.day, solution.part, solution.name),
                     ));
-                    break;
+                    false
                 }
-            }
-        }
+            },
+        );
         let elapsed = start.elapsed();
 
         // Display may be expensive or have side effects. Format exactly once,
@@ -130,12 +134,14 @@ impl Registry {
                         answer,
                         generator,
                         solver,
+                        shared,
                     },
                 )| Completed {
                     solution,
                     answer: answer.to_string(),
                     generator,
                     solver,
+                    shared,
                 },
             )
             .collect();
@@ -156,7 +162,8 @@ impl Registry {
             "year": self.year, "outcome": outcome,
             "results": results.iter().map(|r| json!({
                 "day": r.solution.day, "part": r.solution.part, "variant": r.solution.name,
-                "answer": r.answer, "generator_ns": r.generator.as_nanos(), "solver_ns": r.solver.as_nanos(),
+                "answer": r.answer, "generator_ns": r.generator.as_nanos(), "generator_shared": r.shared,
+                "solver_ns": r.solver.as_nanos(),
             })).collect::<Vec<_>>(),
             "totals": { "generator_ns": generator.as_nanos(), "solver_ns": solver.as_nanos(), "total_ns": elapsed.as_nanos() },
             "failure": failure.as_ref().map(|(s, e)| json!({
@@ -174,14 +181,14 @@ impl Registry {
                 } else {
                     String::new()
                 };
+                let generator = if result.shared {
+                    "shared".to_owned()
+                } else {
+                    format!("{:?}", result.generator)
+                };
                 println!(
-                    "Day {} - Part {}{}: {}\n\tgenerator: {:?},\n\trunner: {:?}\n",
-                    solution.day,
-                    solution.part,
-                    variant,
-                    result.answer,
-                    result.generator,
-                    result.solver
+                    "Day {} - Part {}{}: {}\n\tgenerator: {generator},\n\trunner: {:?}\n",
+                    solution.day, solution.part, variant, result.answer, result.solver
                 );
             }
             let scope = self.scope(options);

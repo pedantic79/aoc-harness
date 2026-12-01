@@ -14,6 +14,7 @@ entry points, so you can focus on the puzzles.
 - Check agreement between every variant of a puzzle part.
 - Compare named implementations with automatic Criterion benchmarks and saved baselines.
 - Borrow, mutate, or consume parsed input without requiring `Clone` or `'static`.
+- Generate each day's input once and share it between parts that use the same generator.
 - Profile a workload with Samply, Flamegraph, Linux perf, or macOS Instruments.
 
 ## Getting started
@@ -45,7 +46,7 @@ macros through `aoc_harness` in your solution code.
 
 ```toml
 [dependencies]
-aoc-harness = "0.6.0"
+aoc-harness = "0.7.0"
 ```
 
 Replace `src/lib.rs` with your day modules and event year:
@@ -85,9 +86,9 @@ fn parse(input: &str) -> Result<Numbers, std::num::ParseIntError> {
 }
 ```
 
-Generators accept `&str` or `&[u8]`. Their output can borrow from the raw input,
-and each solver invocation gets freshly generated input. `Numbers` above does
-not need to implement `Clone`.
+Generators accept `&str` or `&[u8]`. Their output can borrow from the raw input.
+`Numbers` above does not need to implement `Clone`. A generator's lifetimes
+can't have bounds or where clauses.
 
 ### Solver functions
 
@@ -108,6 +109,17 @@ fn part2(numbers: Numbers) -> u64 {
 Part 1 borrows its input; part 2 takes ownership. Solvers can also take `&mut T`,
 and generated vectors can be passed as slices. Without a generator, a solver
 can take raw `&str` or `&[u8]` directly.
+
+Solvers of the same day that use the same generator registration share its
+output, so `parse` above runs once for both parts. Solvers taking `&T` borrow the
+shared value. A solver taking `T` or `&mut T` takes it when no later solver of the
+day uses that generator, and otherwise gets freshly generated input, so no solver
+sees another's changes. A solver marked `bench_input = "fresh"` always gets fresh
+input. So does a solver whose reference argument names its borrow lifetime
+and also uses it inside the type, as in `&'a Grid<'a>`, or has a lifetime
+bound, a where clause, or a type macro in that type; write elided lifetimes
+to share. Each stacked
+`#[aoc_generator]` attribute is a separate registration.
 
 Answers must implement `Display + 'static`. Generators and solvers may return
 `Result<T, E>` where `E` implements `std::error::Error`, or `Option<T>`. An `Err`
@@ -232,16 +244,18 @@ Day 1 - Part 1: 7
         runner: 150ns
 
 Day 1 - Part 2: 4
-        generator: 7µs,
+        generator: shared,
         runner: 150ns
 
 Full run (2025 day 1, 2 selected):
-        generator: 15µs,
+        generator: 8µs,
         runner: 300ns,
-        total: 16µs
+        total: 9µs
 ```
 
-`runner` measures the solver call. The full-run total measures the complete
+`runner` measures the solver call. `generator: shared` marks a solver that used
+input generated for an earlier solver; that generation time is counted once,
+under the solver that generated it. The full-run total measures the complete
 selected pass, including parsing and cleanup. Compilation, input file I/O, and
 answer printing happen outside that interval.
 
@@ -266,7 +280,9 @@ wrapper.
 The report has `year`, `outcome` (`success`, `disagreement`, or `failed`),
 `results`, `totals`, `failure`, and `disagreements`. Each result contains `day`,
 `part`, `variant` (`default` for unnamed implementations), `answer`,
-`generator_ns`, and `solver_ns`. Totals contain `generator_ns`, `solver_ns`, and
+`generator_ns`, `generator_shared`, and `solver_ns`. `generator_shared` is `true`
+when the solver used input generated for an earlier solver; its `generator_ns`
+is then 0. Totals contain `generator_ns`, `solver_ns`, and
 `total_ns`, all integer nanoseconds. On a generator or solver failure, `failure`
 identifies the day, part, variant, phase, and message; otherwise it is `null`.
 Each disagreement identifies its day, part, and variants with their answers.
@@ -393,7 +409,9 @@ further narrows the selected families by benchmark name.
 
 Mutable and consuming solver benchmarks receive fresh input for each iteration.
 Immutable solvers reuse prepared input; add `bench_input = "fresh"` to the
-`#[aoc(...)]` annotation if a solver mutates through a shared reference.
+`#[aoc(...)]` annotation if a solver mutates through a shared reference. Such
+solvers also get fresh input in runs. `end-to-end` generates input for its one
+implementation, while `full-run` shares generated input as `run` does.
 
 Filter by benchmark name or adjust measurement settings:
 
@@ -695,6 +713,8 @@ build profile; `profile` is the profiling subcommand.
 
 - [Complete example](fixtures/library): a runnable library with synthetic inputs,
   ownership variants, and feature-dependent registrations.
+- [Harness conventions](docs/aoc-harness-conventions.md): rules for agents and
+  tools that write or run solutions, feature by feature.
 - [Multi-year migration guide](docs/multi-year-migration.md): consolidate
   per-year crates and shared utilities into one crate.
 - [Release guide](RELEASE.md): validation and publication instructions.

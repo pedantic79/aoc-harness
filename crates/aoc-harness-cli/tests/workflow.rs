@@ -286,7 +286,7 @@ fn installed_library_workflow() {
     let output = success(run(&["--profile", "dev"]));
 
     assert!(output.starts_with("AOC 2025\n\nDay 3 - Part 1: 2\n\tgenerator: "));
-    assert!(output.contains("Day 3 - Part 2: 2"));
+    assert!(output.contains("Day 3 - Part 2: 2\n\tgenerator: shared,"));
     assert!(!output.contains("Day 1 -"));
     assert!(!output.contains("Day 2 -"));
     assert!(output.contains("Full run (2025 day 3, 2 selected)"));
@@ -1919,6 +1919,7 @@ fn run_reports_preserve_answers_and_check_every_completed_variant() {
     assert!(String::from_utf8_lossy(&output.stderr).contains("1 cached"));
     for result in value["results"].as_array().unwrap() {
         assert!(result["generator_ns"].is_u64());
+        assert!(result["generator_shared"].is_boolean());
         assert!(result["solver_ns"].is_u64());
     }
     assert!(value["totals"]["total_ns"].is_u64());

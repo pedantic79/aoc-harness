@@ -30,7 +30,9 @@ Each year's report:
   that look like numbers.
 - Report per-result generator and solver durations and run totals in integer
   nanoseconds. Format answers and serialize the report after the full-run timer
-  stops.
+  stops. Since `aoc-harness` 0.7.0, `generator_shared` marks a result whose input
+  was generated for an earlier solver of the same day; its `generator_ns` is 0, so
+  totals count each generation once.
 - Include the run outcome. On a generator or solver error, report the completed
   results and identify the failed implementation and phase. With `--solution all`,
   include any [variant disagreements](variant-agreement.md). The exit status follows

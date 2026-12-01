@@ -356,7 +356,42 @@ fn checked(
     }
 }
 
-// `batched` means Criterion supplies a reference to the prepared owner.
+/// Whether a reference argument ties its own named lifetime to the value it
+/// borrows: the lifetime also appears inside the type, a lifetime has bounds
+/// or a where clause, or a type macro could hide either.
+fn ties_lifetimes(arg: &Type, generics: &syn::Generics) -> bool {
+    struct Uses<'a>(&'a syn::Ident, bool);
+    impl<'ast> syn::visit::Visit<'ast> for Uses<'_> {
+        fn visit_lifetime(&mut self, lifetime: &'ast syn::Lifetime) {
+            self.1 |= lifetime.ident == *self.0;
+        }
+
+        fn visit_type_macro(&mut self, _: &'ast syn::TypeMacro) {
+            self.1 = true;
+        }
+    }
+
+    let Type::Reference(reference) = arg else {
+        return false;
+    };
+    let Some(outer) = &reference.lifetime else {
+        return false;
+    };
+    if !generics
+        .lifetimes()
+        .any(|p| p.lifetime.ident == outer.ident)
+    {
+        return false;
+    }
+
+    let mut uses = Uses(&outer.ident, false);
+    syn::visit::Visit::visit_type(&mut uses, &reference.elem);
+
+    uses.1 || generics.where_clause.is_some() || generics.lifetimes().any(|p| !p.bounds.is_empty())
+}
+
+// `batched` means the input is a reference to its owner, as supplied by
+// Criterion or borrowed from shared input.
 fn invocation(
     arg: &Type,
     reg: &Registration,
@@ -556,7 +591,7 @@ pub fn aoc_generator(args: TokenStream, item: TokenStream) -> TokenStream {
 /// | `default` | Makes this implementation the one normal runs use. |
 /// | `generator = name` | Uses the generator registered as `name` instead of this solver's own name. |
 /// | `input = "borrow"` | Passes the generated value through `Borrow`/`BorrowMut` to the argument type. |
-/// | `bench_input = "fresh"` | Regenerates the input for every benchmark iteration of a `&T` solver. |
+/// | `bench_input = "fresh"` | Regenerates the input for every benchmark iteration of a `&T` solver, and never shares it in runs. |
 /// | `output = "value"` | Treats a returned `Result` or `Option` as the answer instead of unwrapping it. |
 ///
 /// Normal runs use the `default` implementation, otherwise the unnamed one,
@@ -575,6 +610,10 @@ pub fn aoc_generator(args: TokenStream, item: TokenStream) -> TokenStream {
 /// considered and a missing generator is a compile error. Naming another
 /// generator while one is registered under the solver's own name is also a
 /// compile error.
+///
+/// Runs generate input once per day and generator registration. `&T` solvers
+/// borrow the shared value; a `T` or `&mut T` solver takes it when no later
+/// solver of the day uses that generator, and otherwise gets fresh input.
 ///
 /// # Output
 ///
@@ -607,9 +646,30 @@ pub fn aoc(args: TokenStream, item: TokenStream) -> TokenStream {
         let argument = invocation(arg, &reg, false, &function.sig.generics)?;
         let call = quote!(#name(::std::hint::black_box(#argument)));
         let panic = quote!(.unwrap_or_else(|e| panic!("{e}")));
-        let solve = checked(call.clone(), fallible, &reg, "solver", quote!(?));
+
+        // Immutable solvers borrow the day's shared input. Others take it when
+        // no later solver needs it, and `bench_input = "fresh"` solvers,
+        // which may mutate through a shared reference, never reuse it. A shared
+        // value's lifetimes outlive the call, so a solver tying them to a
+        // shorter borrow, as in `&'a Grid<'a>`, parses its own input.
+        let generate = quote!(<#selected::Generator>::parse);
+        let local = ties_lifetimes(arg, &function.sig.generics);
+        let borrows =
+            !local && matches!(arg, Type::Reference(r) if r.mutability.is_none()) && !reg.fresh;
+        let fetch = if local {
+            quote!(#generate(__aoc_cache.raw()).map(|input| (input, false)))
+        } else if borrows {
+            quote!(crate::__aoc_runtime::Shared::borrow(__aoc_cache, #generate))
+        } else if reg.fresh {
+            quote!(crate::__aoc_runtime::Shared::take(__aoc_cache, #generate, false))
+        } else {
+            quote!(crate::__aoc_runtime::Shared::take(__aoc_cache, #generate, __aoc_last))
+        };
+        let shared_argument = invocation(arg, &reg, borrows, &function.sig.generics)?;
+        let shared_call = quote!(#name(::std::hint::black_box(#shared_argument)));
+        let solve = checked(shared_call.clone(), fallible, &reg, "solver", quote!(?));
         let timed_solve = checked(
-            call.clone(),
+            shared_call,
             fallible,
             &reg,
             "solver",
@@ -654,30 +714,40 @@ pub fn aoc(args: TokenStream, item: TokenStream) -> TokenStream {
             #(#conditions)*
             impl crate::#adapter<#year> {
                 #[allow(unused_mut)]
-                pub(crate) fn run(raw: &str) -> ::std::result::Result<crate::__aoc_runtime::Invocation, crate::__aoc_runtime::Error> {
+                pub(crate) fn run(__aoc_cache: &mut crate::__aoc_runtime::Shared<'_>, __aoc_last: bool) -> ::std::result::Result<crate::__aoc_runtime::Invocation, crate::__aoc_runtime::Error> {
                     let start = ::std::time::Instant::now();
-                    let mut input = #prepare.map_err(|e| e.timings(start.elapsed(), ::std::time::Duration::ZERO))?;
-                    let generator = if #selected::HAS { start.elapsed() } else { ::std::time::Duration::ZERO };
+                    let (mut input, __aoc_reused) = #fetch.map_err(|e| e.timings(start.elapsed(), ::std::time::Duration::ZERO))?;
+                    let __aoc_shared = #selected::HAS && __aoc_reused;
+                    let generator = if #selected::HAS && !__aoc_shared { start.elapsed() } else { ::std::time::Duration::ZERO };
 
                     let start = ::std::time::Instant::now();
                     let answer = #timed_solve;
                     let solver = start.elapsed();
 
-                    ::std::result::Result::Ok(crate::__aoc_runtime::Invocation { answer: ::std::boxed::Box::new(answer), generator, solver })
+                    ::std::result::Result::Ok(crate::__aoc_runtime::Invocation { answer: ::std::boxed::Box::new(answer), generator, solver, shared: __aoc_shared })
                 }
 
                 #[doc(hidden)]
                 #[allow(unused_mut)]
-                pub(crate) fn execute(raw: &str) -> ::std::result::Result<(), crate::__aoc_runtime::Error> {
-                    let mut input = #prepare?;
+                pub(crate) fn execute(__aoc_cache: &mut crate::__aoc_runtime::Shared<'_>, __aoc_last: bool) -> ::std::result::Result<(), crate::__aoc_runtime::Error> {
+                    let (mut input, _) = #fetch?;
                     ::std::hint::black_box(#solve);
                     ::std::result::Result::Ok(())
                 }
 
                 #[doc(hidden)]
+                pub(crate) fn input() -> ::std::any::TypeId {
+                    crate::__aoc_runtime::key(&#generate)
+                }
+
+                #[doc(hidden)]
                 pub(crate) fn bench(c: &mut crate::__aoc_runtime::criterion::Criterion, raw: &str) {
                     c.bench_function(#solver_label, |b| { #solver_loop });
-                    c.bench_function(#end_label, |b| b.iter(|| Self::execute(::std::hint::black_box(raw)).unwrap_or_else(|e| panic!("{e}"))));
+                    c.bench_function(#end_label, |b| b.iter(|| {
+                        #[allow(unused_mut)]
+                        let mut input = #prepare_bench;
+                        ::std::hint::black_box(#solve_bench);
+                    }));
                 }
             }
         })
@@ -1403,12 +1473,15 @@ fn expand_entry(input: TokenStream, executable: bool) -> TokenStream {
                 continue;
             }
 
+            let alias = reg.alias(function);
+            markers.insert(alias.to_string(), alias.clone());
             solutions[event].push(quote! {
                 #[cfg(all(#(#cfg),*))]
                 crate::__aoc_runtime::Solution {
                     day: #day, part: #part, name: #name, named: #named, explicit_default: #explicit,
                     run: crate::#adapter::<#year>::run, execute: crate::#adapter::<#year>::execute,
                     bench: crate::#adapter::<#year>::bench,
+                    input: crate::#adapter::<#year>::input,
                 }
             });
 
@@ -1416,8 +1489,6 @@ fn expand_entry(input: TokenStream, executable: bool) -> TokenStream {
             // A name match outranks a part match: (day, part, name), then
             // (day, _, name), then (day, part), then (day). `generator = name`
             // replaces the solution's own name and allows only named matches.
-            let alias = reg.alias(function);
-            markers.insert(alias.to_string(), alias.clone());
             let applies = |g: &Found, year: usize| {
                 g.generator
                     && year == event

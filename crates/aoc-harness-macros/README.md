@@ -17,7 +17,7 @@ macros:
 
 ```toml
 [dependencies]
-aoc-harness = "0.6.0"
+aoc-harness = "0.7.0"
 ```
 
 Import the macros through `aoc_harness` in your solution code:
@@ -42,6 +42,13 @@ also registered under the solver's own name. Stacking several
 
 Registration discovery scans direct attributes in the selected library or binary
 module tree. Generated adapters preserve borrowed lifetimes and ownership modes.
+Since `aoc-harness-macros` 0.4.0 (with `aoc-harness` 0.7.0), solvers of a day that
+use the same generator registration share one generated value: `&T` solvers
+borrow it, and a `T` or `&mut T` solver takes it only when no later solver of
+the day uses that registration. `bench_input = "fresh"` solvers, and solvers
+whose reference argument names its borrow lifetime and reuses it inside the
+type (`&'a Grid<'a>`), bounds a lifetime, or contains a type macro, parse
+their own input.
 The `year` given to `aoc_lib!` or `aoc_main!` must be a constant `u16`
 expression; registrations are scoped to their event year at compile time.
 Literals and `const` items such as `year = EVENT_YEAR` work; an expression that

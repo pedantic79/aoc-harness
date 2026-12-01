@@ -7,6 +7,8 @@ pub use criterion;
 mod baselines;
 pub use baselines::name as parse_baseline_name;
 mod run_report;
+mod shared;
+pub use shared::{key, share_input, Shared};
 
 use clap::{ColorChoice, CommandFactory, Parser, ValueEnum};
 use std::{
@@ -81,8 +83,11 @@ impl StdError for Error {}
 
 pub struct Invocation {
     pub answer: Box<dyn fmt::Display>,
+    /// Zero when the input was generated for an earlier solution.
     pub generator: Duration,
     pub solver: Duration,
+    /// Whether the input was generated for an earlier solution of the same day.
+    pub shared: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -92,10 +97,27 @@ pub struct Solution {
     pub name: &'static str,
     pub named: bool,
     pub explicit_default: bool,
-    pub run: fn(&str) -> Result<Invocation, Error>,
+    /// Runs with the day's [`Shared`] input; the flag allows taking the stored
+    /// value because no later solution of the day uses its generator.
+    pub run: fn(&mut Shared<'_>, bool) -> Result<Invocation, Error>,
     /// Executes a complete pass without nested phase timers or answer formatting.
-    pub execute: fn(&str) -> Result<(), Error>,
+    pub execute: fn(&mut Shared<'_>, bool) -> Result<(), Error>,
     pub bench: fn(&mut criterion::Criterion, &str),
+    /// Identifies the selected generator; solutions of a day with the same
+    /// identity share input.
+    pub input: fn() -> std::any::TypeId,
+}
+
+impl Solution {
+    /// Runs this solution alone, with freshly generated input.
+    pub fn run_alone(&self, raw: &str) -> Result<Invocation, Error> {
+        (self.run)(&mut Shared::new(raw), true)
+    }
+
+    /// Executes this solution alone, with freshly generated input.
+    pub fn execute_alone(&self, raw: &str) -> Result<(), Error> {
+        (self.execute)(&mut Shared::new(raw), true)
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -968,6 +990,18 @@ impl ExecutionPlan<'_> {
     }
 }
 
+/// Executes one full-run pass, sharing generated input as `run` does.
+fn full_run(defaults: &[&Solution], inputs: &BTreeMap<u8, String>) -> Result<(), Error> {
+    let mut result = Ok(());
+    share_input(defaults, inputs, |solution, shared, last| {
+        result = (solution.execute)(shared, last)
+            .map_err(|e| e.context(solution.day, solution.part, solution.name));
+        result.is_ok()
+    });
+
+    result
+}
+
 fn generator_label(g: &Generator) -> String {
     if g.part == 0 {
         format!("generator/day{}/{}", g.day, g.name)
@@ -1282,7 +1316,7 @@ impl Registry {
             for s in selected {
                 for phase in ["solver", "end-to-end"] {
                     if matches(&solution_label(s, phase)) {
-                        (s.execute)(&inputs[&s.day])
+                        s.execute_alone(&inputs[&s.day])
                             .map_err(|e| e.context(s.day, s.part, s.name))?;
                         println!(
                             "{}: {}",
@@ -1297,9 +1331,7 @@ impl Registry {
                 }
             }
             if matches(full_label) {
-                for s in defaults {
-                    (s.execute)(&inputs[&s.day])?;
-                }
+                full_run(defaults, &inputs)?;
                 println!(
                     "{}: {full_label}",
                     if plan.profiling {
@@ -1322,12 +1354,14 @@ impl Registry {
         for solution in &plan.required {
             if plan.matches(&solution_label(solution, "solver"))
                 || plan.matches(&solution_label(solution, "end-to-end"))
-                || (plan.matches(&plan.full_label)
-                    && plan.defaults.iter().any(|s| std::ptr::eq(*s, *solution)))
             {
-                (solution.execute)(&inputs[&solution.day])
+                solution
+                    .execute_alone(&inputs[&solution.day])
                     .map_err(|e| e.context(solution.day, solution.part, solution.name))?;
             }
+        }
+        if plan.matches(&plan.full_label) {
+            full_run(&plan.defaults, &inputs)?;
         }
         for generator in plan
             .generators
@@ -1380,10 +1414,7 @@ impl Registry {
         }
         criterion.bench_function(full_label, |b| {
             b.iter(|| {
-                for solution in defaults {
-                    (solution.execute)(std::hint::black_box(&inputs[&solution.day]))
-                        .unwrap_or_else(|e| panic!("{e}"));
-                }
+                full_run(defaults, std::hint::black_box(&inputs)).unwrap_or_else(|e| panic!("{e}"))
             })
         });
         if !plan.profiling {
@@ -1601,14 +1632,17 @@ mod tests {
 mod plan_tests {
     use super::*;
 
-    fn never_run(_: &str) -> Result<Invocation, Error> {
+    fn never_run(_: &mut Shared<'_>, _: bool) -> Result<Invocation, Error> {
         panic!("describe ran a solver")
     }
-    fn never_execute(_: &str) -> Result<(), Error> {
+    fn never_execute(_: &mut Shared<'_>, _: bool) -> Result<(), Error> {
         panic!("describe executed a solver")
     }
     fn never_bench(_: &mut criterion::Criterion, _: &str) {
         panic!("describe benchmarked")
+    }
+    fn never_check(_: &str) -> Result<(), Error> {
+        panic!("describe checked a generator")
     }
     const fn solution(day: u8, name: &'static str, named: bool) -> Solution {
         Solution {
@@ -1620,6 +1654,7 @@ mod plan_tests {
             run: never_run,
             execute: never_execute,
             bench: never_bench,
+            input: || key(&RawStr::parse),
         }
     }
     static SOLUTIONS: [Solution; 3] = [
@@ -1733,7 +1768,7 @@ mod plan_tests {
             part: 0,
             name: "default",
             bench: never_bench,
-            check: never_execute,
+            check: never_check,
         }];
         let registry = Registry {
             year: 2025,
@@ -1818,10 +1853,10 @@ mod plan_tests {
 mod events_tests {
     use super::*;
 
-    fn never_run(_: &str) -> Result<Invocation, Error> {
+    fn never_run(_: &mut Shared<'_>, _: bool) -> Result<Invocation, Error> {
         panic!("selection ran a solver")
     }
-    fn never_execute(_: &str) -> Result<(), Error> {
+    fn never_execute(_: &mut Shared<'_>, _: bool) -> Result<(), Error> {
         panic!("selection executed a solver")
     }
     fn never_bench(_: &mut criterion::Criterion, _: &str) {
@@ -1837,6 +1872,7 @@ mod events_tests {
             run: never_run,
             execute: never_execute,
             bench: never_bench,
+            input: || key(&RawStr::parse),
         }
     }
     const fn registry(year: u16, solutions: &'static [Solution]) -> Registry {

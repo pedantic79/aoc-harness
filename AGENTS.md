@@ -43,6 +43,10 @@ Keep setup guidance consistent: install `aoc-harness-cli`, add `aoc-harness` as
 the solution project's dependency, and import macros through `aoc_harness`.
 The runtime includes `aoc-harness-macros` automatically and re-exports its macros.
 
+A user-facing behavior change also updates
+[docs/aoc-harness-conventions.md](docs/aoc-harness-conventions.md), the
+feature-by-feature rules for agents using the harness.
+
 Before completing a change, check shared installation instructions, dependency
 versions, command names, macro imports, and feature descriptions across all four
 READMEs. Tailor the level of detail to each audience.

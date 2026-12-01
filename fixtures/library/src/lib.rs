@@ -178,6 +178,176 @@ mod tests {
         state.text.len()
     }
 
+    static SHARED_GENERATIONS: AtomicUsize = AtomicUsize::new(0);
+
+    mod shared_input {
+        use super::*;
+
+        #[aoc_generator(day21)]
+        fn counted(raw: &str) -> Vec<&str> {
+            SHARED_GENERATIONS.fetch_add(1, Ordering::SeqCst);
+            raw.lines().collect()
+        }
+
+        #[aoc(day21, part1)]
+        fn borrowed(lines: &[&str]) -> usize {
+            lines.len()
+        }
+
+        #[aoc(day21, part1, fresh, bench_input = "fresh")]
+        fn fresh(lines: &[&str]) -> usize {
+            lines.len()
+        }
+
+        #[aoc(day21, part2)]
+        fn owned(lines: Vec<&str>) -> usize {
+            lines.len()
+        }
+
+        #[aoc(day21, part2, mutable)]
+        fn mutable(lines: &mut Vec<&str>) -> usize {
+            lines.push("extra");
+            lines.len()
+        }
+    }
+
+    mod tied_lifetimes {
+        use super::*;
+        use std::cell::Cell;
+
+        // Invariant in 'a, so a solver tying 'a to its borrow can't use a
+        // shared value and parses its own input.
+        pub struct Grid<'a> {
+            rows: Vec<Cell<&'a str>>,
+        }
+
+        #[aoc_generator(day19)]
+        fn grid(raw: &str) -> Grid<'_> {
+            Grid {
+                rows: raw.lines().map(Cell::new).collect(),
+            }
+        }
+
+        #[aoc(day19, part1)]
+        fn rows<'a>(grid: &'a Grid<'a>) -> usize {
+            grid.rows.len()
+        }
+
+        #[aoc(day19, part2)]
+        fn first<'a>(grid: &'a Grid<'a>) -> &'static str {
+            if grid.rows[0].get() == "a" {
+                "a"
+            } else {
+                "other"
+            }
+        }
+    }
+
+    mod repeated_inner_lifetime {
+        use super::*;
+
+        #[aoc_generator(day18)]
+        fn pairs(raw: &str) -> Vec<(&str, &str)> {
+            raw.lines().filter_map(|l| l.split_once(' ')).collect()
+        }
+
+        // The outer borrow is elided, so the shared value can be borrowed.
+        #[aoc(day18, part1)]
+        fn left<'a>(pairs: &[(&'a str, &'a str)]) -> usize {
+            pairs.len()
+        }
+
+        #[aoc(day18, part2)]
+        fn right(pairs: Vec<(&str, &str)>) -> usize {
+            pairs.len()
+        }
+    }
+
+    #[test]
+    fn repeated_inner_lifetimes_still_share() {
+        let registry = __aoc_registry();
+        let options = aoc_harness::Options {
+            day: vec![18.into()],
+            ..Default::default()
+        };
+        let selected = registry.select(&options, false).unwrap();
+        let inputs = [(18, "a b\nc d".to_owned())].into();
+        let mut results = Vec::new();
+
+        aoc_harness::share_input(&selected, &inputs, |s, shared, last| {
+            let invocation = (s.run)(shared, last).unwrap();
+            results.push((invocation.answer.to_string(), invocation.shared));
+            true
+        });
+
+        assert_eq!(results, [("2".into(), false), ("2".into(), true)]);
+    }
+
+    #[test]
+    fn solvers_tying_lifetimes_parse_their_own_input() {
+        let registry = __aoc_registry();
+        let options = aoc_harness::Options {
+            day: vec![19.into()],
+            ..Default::default()
+        };
+        let selected = registry.select(&options, false).unwrap();
+        let inputs = [(19, "a\nb".to_owned())].into();
+        let mut results = Vec::new();
+
+        aoc_harness::share_input(&selected, &inputs, |s, shared, last| {
+            let invocation = (s.run)(shared, last).unwrap();
+            results.push((invocation.answer.to_string(), invocation.shared));
+            true
+        });
+
+        assert_eq!(results, [("2".into(), false), ("a".into(), false)]);
+    }
+
+    fn run_shared(variants: bool) -> Vec<(String, bool)> {
+        let registry = __aoc_registry();
+        let options = aoc_harness::Options {
+            day: vec![21.into()],
+            solution: variants.then_some(aoc_harness::Selector::All),
+            ..Default::default()
+        };
+        let selected = registry.select(&options, variants).unwrap();
+        let inputs = [(21, "a\nb".to_owned())].into();
+        let mut results = Vec::new();
+
+        aoc_harness::share_input(&selected, &inputs, |s, shared, last| {
+            let invocation = (s.run)(shared, last).unwrap();
+            results.push((invocation.answer.to_string(), invocation.shared));
+            true
+        });
+        results
+    }
+
+    #[test]
+    fn same_day_solutions_share_one_generation() {
+        SHARED_GENERATIONS.store(0, Ordering::SeqCst);
+
+        let defaults = run_shared(false);
+        let default_generations = SHARED_GENERATIONS.swap(0, Ordering::SeqCst);
+        let variants = run_shared(true);
+        let variant_generations = SHARED_GENERATIONS.load(Ordering::SeqCst);
+
+        // Part 2 takes the value part 1 borrowed, since nothing later needs it.
+        assert_eq!(defaults, [("2".into(), false), ("2".into(), true)]);
+        assert_eq!(default_generations, 1);
+        // The fresh borrower and the owned solver followed by another part 2
+        // solver generate their own; the last solver takes the stored value.
+        assert_eq!(
+            variants,
+            [
+                ("2".into(), false),
+                ("2".into(), false),
+                ("2".into(), false),
+                ("3".into(), true),
+            ]
+        );
+        assert_eq!(variant_generations, 3);
+    }
+
     mod fallible_alias {
         use super::*;
         use std::io::{Error, Result};
@@ -360,7 +530,7 @@ mod tests {
             .select(&options, true)
             .unwrap()
             .into_iter()
-            .map(|s| (s.part, s.name, (s.run)("").unwrap().answer.to_string()))
+            .map(|s| (s.part, s.name, s.run_alone("").unwrap().answer.to_string()))
             .collect();
 
         let expected = [
@@ -391,7 +561,7 @@ mod tests {
             .select(&options, true)
             .unwrap()
             .into_iter()
-            .map(|s| (s.part, s.name, (s.run)("").unwrap().answer.to_string()))
+            .map(|s| (s.part, s.name, s.run_alone("").unwrap().answer.to_string()))
             .collect();
 
         let expected = [
@@ -419,7 +589,7 @@ mod tests {
             .select(&options, true)
             .unwrap()
             .into_iter()
-            .map(|s| (s.part, s.name, (s.run)("").unwrap().answer.to_string()))
+            .map(|s| (s.part, s.name, s.run_alone("").unwrap().answer.to_string()))
             .collect();
 
         let expected = [
@@ -453,8 +623,8 @@ mod tests {
         };
         let selected = registry.select(&options, false).unwrap();
 
-        let result = (selected[0].run)("one\ntwo").unwrap();
-        let error = (selected[0].run)("bad").err().unwrap();
+        let result = selected[0].run_alone("one\ntwo").unwrap();
+        let error = selected[0].run_alone("bad").err().unwrap();
 
         assert_eq!(result.answer.to_string(), "2");
         assert!(error.to_string().contains("generator: bad input"));
@@ -472,7 +642,10 @@ mod tests {
         CLEANUPS.store(0, Ordering::SeqCst);
 
         let start = Instant::now();
-        let results: Vec<_> = selected.iter().map(|s| (s.run)("fresh").unwrap()).collect();
+        let results: Vec<_> = selected
+            .iter()
+            .map(|s| s.run_alone("fresh").unwrap())
+            .collect();
         let elapsed = start.elapsed();
         let generation: Duration = results.iter().map(|r| r.generator).sum();
 
@@ -485,7 +658,7 @@ mod tests {
         assert!(elapsed >= generation + Duration::from_millis(6));
 
         for solution in selected {
-            (solution.execute)("fresh").unwrap();
+            solution.execute_alone("fresh").unwrap();
         }
 
         assert_eq!(GENERATIONS.load(Ordering::SeqCst), 4);

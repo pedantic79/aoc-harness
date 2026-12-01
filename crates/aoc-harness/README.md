@@ -1,7 +1,9 @@
 # aoc-harness
 
 Typed Advent of Code generators, solvers, executable entry points, and automatic
-Criterion benchmarks. Inputs can be borrowed, mutated, or consumed without Clone.
+Criterion benchmarks. Inputs can be borrowed, mutated, or consumed without Clone,
+and each day's generated input is shared between parts that use the same
+generator.
 
 Install [`aoc-harness-cli`](https://crates.io/crates/aoc-harness-cli) to get the
 `cargo aoc-harness` command for running, benchmarking, profiling, downloading
@@ -17,7 +19,7 @@ runtime and re-exports `aoc`, `aoc_generator`, `aoc_lib`, and `aoc_main` from
 
 ```toml
 [dependencies]
-aoc-harness = "0.6.0"
+aoc-harness = "0.7.0"
 ```
 
 ```rust,ignore
