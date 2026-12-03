@@ -48,6 +48,10 @@ pub(crate) fn run(scopes: &[(&Registry, Options)], options: &Options) -> Result<
         prepared.push((*registry, options, plan.selected, inputs));
     }
 
+    // Each solver runs once, so a first call into code that has never
+    // executed would time the OS mapping its page rather than the solver.
+    crate::prefault::executable_code();
+
     let mut reports = Vec::with_capacity(prepared.len());
     let mut error = None;
     for (index, (registry, options, selected, inputs)) in prepared.into_iter().enumerate() {

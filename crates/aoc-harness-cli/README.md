@@ -16,7 +16,7 @@ project's `Cargo.toml`:
 
 ```toml
 [dependencies]
-aoc-harness = "0.7.0"
+aoc-harness = "0.7.1"
 ```
 
 It provides the runtime and re-exports `aoc`, `aoc_generator`, `aoc_lib`, and
@@ -127,6 +127,10 @@ answers, integer nanosecond timings, outcome, partial failures, and
 disagreements. Build, download, and solution
 output goes to stderr so stdout is directly parseable. Plain `run` keeps its
 human-readable output.
+
+`run` times each solver once. On Linux and macOS it first loads the
+executable's code pages, so those timings exclude the page faults for loading
+solver code; other platforms skip this. Use `bench` for steady-state timings.
 
 `cargo aoc-harness bench` benchmarks solvers by default. Use `--family` to select
 any combination of `generator`, `solver`, `end-to-end`, and `full-run`, for example

@@ -171,6 +171,10 @@ part, then registration name (`default` for unnamed ones).
   shared` means the solver reused an earlier solver's value; the full-run
   totals count each generation once. Measure one generator's cost with
   `bench --family generator`.
+- `run` times each solver once. On Linux and macOS it first reads every page
+  of the executable's code, so timings exclude the page faults for loading
+  that code. Other platforms skip this, so their first calls include those
+  faults. Caches still start cold, so use `bench` for steady-state timings.
 - `run --format json` prints only the report on stdout; build output and
   anything solutions print go to stderr. The object has an overall `outcome`
   and a `years` array of per-year reports, each with ordered `results`.

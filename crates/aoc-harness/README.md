@@ -19,7 +19,7 @@ runtime and re-exports `aoc`, `aoc_generator`, `aoc_lib`, and `aoc_main` from
 
 ```toml
 [dependencies]
-aoc-harness = "0.7.0"
+aoc-harness = "0.7.1"
 ```
 
 ```rust,ignore
@@ -71,6 +71,9 @@ displayed answers exactly, including whitespace, and fails if any variants
 disagree. `run --format json` provides an overall outcome and one report per
 year with ordered results, string answers, integer nanosecond timings, and
 partial failure or disagreement details; solution output goes to stderr. Plain `run` keeps the human-readable report.
+On Linux and macOS, `run` loads the executable's code pages before timing, so
+a solver's single timed call excludes the page faults for loading its code;
+other platforms skip this. Use `bench` for steady-state timings.
 
 `cargo aoc-harness input -d 1` and `input --day all` use the event year declared in
 `aoc_lib!`, including constant expressions, without compiling unfinished solvers.

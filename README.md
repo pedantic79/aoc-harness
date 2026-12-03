@@ -46,7 +46,7 @@ macros through `aoc_harness` in your solution code.
 
 ```toml
 [dependencies]
-aoc-harness = "0.7.0"
+aoc-harness = "0.7.1"
 ```
 
 Replace `src/lib.rs` with your day modules and event year:
@@ -258,6 +258,13 @@ input generated for an earlier solver; that generation time is counted once,
 under the solver that generated it. The full-run total measures the complete
 selected pass, including parsing and cleanup. Compilation, input file I/O, and
 answer printing happen outside that interval.
+
+On Linux and macOS, `run` first reads one byte per page of the executable's
+code. Each solver runs once, so this keeps the page fault for loading a
+function's code out of its first timed call; that fault can take microseconds
+and dwarf a fast solver. Other platforms skip this step, so their first calls
+include those faults. Caches and branch predictors still start cold on every
+platform; for steady-state timings, use `bench`.
 
 `--solution all` compares the displayed answers of every completed variant for
 each day and part, including the default. Whitespace and line breaks must match

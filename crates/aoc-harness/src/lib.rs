@@ -5,6 +5,7 @@ pub use aoc_harness_macros::{aoc, aoc_generator, aoc_lib, aoc_main};
 pub use criterion;
 
 mod baselines;
+mod prefault;
 pub use baselines::name as parse_baseline_name;
 mod run_report;
 mod shared;
