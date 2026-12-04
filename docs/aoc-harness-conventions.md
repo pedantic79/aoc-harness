@@ -131,8 +131,11 @@ part, then registration name (`default` for unnamed ones).
   (relative to that manifest). `day1.txt` is preferred over `day01.txt`.
 - Puzzle inputs are personal: keep them out of Git and out of anything you
   publish.
-- The harness contacts Advent of Code only for `input` or `--download`. The
-  session token lives in `$HOME/.adventofcode.session`,
+- `run`, `bench`, and `profile` download missing inputs for the selected days
+  before executing; with every input cached, nothing is contacted. Pass
+  `--no-download` (or `--offline`, or `CARGO_NET_OFFLINE=true`) to never contact
+  Advent of Code, and `--download` to list every input and fail if one can't be
+  fetched. `input` downloads without compiling. The session token lives in `$HOME/.adventofcode.session`,
   `ADVENT_OF_CODE_SESSION`, or `--session-file`; `credentials status` checks
   it without printing it. Only the user can supply a token.
 - `input` reads the event year from `aoc_lib!` without compiling solvers, so

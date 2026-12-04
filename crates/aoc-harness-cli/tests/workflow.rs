@@ -1277,7 +1277,15 @@ fn cli_preflight_and_session_status_work_outside_cargo() {
     );
     for args in [
         vec!["run", "--days", "1,3"],
-        vec!["run", "--day", "1", "--session-file", "session"],
+        vec![
+            "run",
+            "--day",
+            "1",
+            "--session-file",
+            "session",
+            "--no-download",
+        ],
+        vec!["run", "--day", "1", "--download", "--no-download"],
         vec!["run", "--day", "1", "--input", "alternate", "--download"],
         vec!["bench", "--open", "--smoke"],
         vec!["input", "--year", "2014"],
@@ -1401,6 +1409,71 @@ aoc_harness::aoc_lib! { year=2025 }
 
     assert!(!String::from_utf8_lossy(&output.stdout).contains("Smoke:"));
     failure(output, "solver: returned None");
+}
+
+#[test]
+fn run_fetches_missing_inputs_by_default_unless_offline() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .unwrap()
+        .parent()
+        .unwrap();
+    let target = root.join("target");
+    let temp = tempfile::Builder::new()
+        .prefix("default download ")
+        .tempdir_in(&target)
+        .unwrap();
+    let consumer = temp.path().join("consumer");
+    copy_fixture(
+        &root.join("fixtures/years"),
+        &consumer,
+        &root.join("crates/aoc-harness"),
+    );
+    fs::remove_file(consumer.join("input/2025/day1.txt")).unwrap();
+    let cli = env!("CARGO_BIN_EXE_cargo-aoc-harness");
+    // An invalid token proves a download was attempted without contacting Advent of Code.
+    // Cargo stays offline through its config, which the harness doesn't treat as offline.
+    let run = |args: &[&str], offline: Option<&str>| {
+        let mut command = Command::new(cli);
+        command
+            .current_dir(&consumer)
+            .args(args)
+            .args(["--profile", "dev", "--config", "net.offline=true"])
+            .env("CARGO_TARGET_DIR", &target)
+            .env("HOME", temp.path())
+            .env("ADVENT_OF_CODE_SESSION", "not a token");
+        match offline {
+            Some(value) => command.env("CARGO_NET_OFFLINE", value),
+            None => command.env_remove("CARGO_NET_OFFLINE"),
+        };
+        command.output().unwrap()
+    };
+
+    failure(
+        run(&["run", "--day", "1"], None),
+        "invalid session source ADVENT_OF_CODE_SESSION",
+    );
+    failure(
+        run(&["bench", "--day", "1", "--smoke"], None),
+        "invalid session source ADVENT_OF_CODE_SESSION",
+    );
+    for (args, offline) in [
+        (&["run", "--day", "1", "--no-download"][..], None),
+        (&["run", "--day", "1", "--offline"][..], None),
+        (&["run", "--day", "1"][..], Some("true")),
+    ] {
+        failure(run(args, offline), "day 1 input");
+    }
+    failure(
+        run(&["run", "--day", "1", "--download"], Some("true")),
+        "invalid session source ADVENT_OF_CODE_SESSION",
+    );
+
+    fs::write(consumer.join("input/2025/day1.txt"), "alpha\nbeta\n").unwrap();
+    let output = success(run(&["run", "--day", "1"], None));
+
+    assert!(!output.contains("Inputs:"), "{output}");
+    assert!(output.contains("Day 1 - Part 1: 2"), "{output}");
 }
 
 #[test]

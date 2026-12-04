@@ -97,7 +97,7 @@ impl Runtime {
             })
     }
 
-    fn has(&self, capability: &str) -> bool {
+    pub fn has(&self, capability: &str) -> bool {
         self.capabilities.iter().any(|c| c == capability)
     }
 

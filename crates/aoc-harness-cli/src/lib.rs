@@ -253,8 +253,13 @@ fn year_scoped(base: std::path::PathBuf, year: Option<u16>) -> std::path::PathBu
     }
 }
 
+/// Cargo's environment spelling of `--offline`, which also stops default downloads.
+fn cargo_net_offline() -> bool {
+    std::env::var("CARGO_NET_OFFLINE").is_ok_and(|value| value == "true")
+}
+
 fn execute(request: command::Request) -> Result<i32, String> {
-    use command::Action;
+    use command::{Action, Download};
     let command::Request {
         build: options,
         action,
@@ -353,7 +358,11 @@ fn execute(request: command::Request) -> Result<i32, String> {
 
     let bridge = build_bridge(&options, &project)?;
     let scoped = matches!(action, Action::Bench | Action::Profile);
-    let needs_runtime = year.is_some() || all_years || scoped || download || profiling.is_some();
+    let needs_runtime = year.is_some()
+        || all_years
+        || scoped
+        || download == Download::Always
+        || profiling.is_some();
     let compiled = match Runtime::probe(&bridge.executable) {
         Ok(compiled) => Some(compiled),
         Err(error) if needs_runtime => return Err(error.to_string()),
@@ -372,7 +381,7 @@ fn execute(request: command::Request) -> Result<i32, String> {
             compiled.require_year(year, &project, &bridge)?;
         }
         compiled.adapt_selectors(&mut runtime, &project, &bridge)?;
-        if download {
+        if download == Download::Always {
             compiled.require("input-plan-v1", "--download", &project, &bridge)?;
         }
         if profiling.is_some() {
@@ -389,9 +398,22 @@ fn execute(request: command::Request) -> Result<i32, String> {
     let artifact_year = RuntimeYears::artifact_year(years, year);
     let executable = bridge.executable;
 
+    // Default downloads quietly skip what cannot work instead of failing the run.
+    let fetch = match download {
+        Download::Always => true,
+        Download::Missing => {
+            !options.offline
+                && !cargo_net_offline()
+                && compiled
+                    .as_ref()
+                    .is_some_and(|compiled| compiled.has("input-plan-v1"))
+        }
+        Download::Never => false,
+    };
+
     // Each plan covers one year; --year all describes one plan per year.
     let mut plans = Vec::new();
-    if download || profiling.is_some() || (all_years && open) {
+    if fetch || profiling.is_some() || (all_years && open) {
         let description = Command::new(&executable)
             .args(["__describe", "--protocol", &compat::PROTOCOL.to_string()])
             .args(&runtime)
@@ -423,23 +445,36 @@ fn execute(request: command::Request) -> Result<i32, String> {
             plans.push((plan, year, required));
         }
     }
-    if download {
+    if fetch {
         let mut progress: Box<dyn Write> = if json {
             Box::new(io::stderr())
         } else {
             Box::new(io::stdout())
         };
-        let now = chrono::Utc::now();
+        let inputs = project.input_dir()?;
+
+        // By default, only missing inputs are reported, checked, or fetched.
+        let mut wanted = Vec::new();
         for (_, year, required) in &plans {
-            calendar::validate(*year, required, now)?;
+            let days = match download {
+                Download::Always => required.clone(),
+                _ => input::missing(&inputs, *year, required)?,
+            };
+            if !days.is_empty() {
+                wanted.push((*year, days));
+            }
         }
 
-        let inputs = project.input_dir()?;
-        for (_, year, required) in &plans {
+        let now = chrono::Utc::now();
+        for (year, days) in &wanted {
+            calendar::validate(*year, days, now)?;
+        }
+
+        for (year, days) in &wanted {
             input::acquire_to(
                 &inputs,
                 *year,
-                required,
+                days,
                 options.offline,
                 session_file.as_deref(),
                 &mut progress,

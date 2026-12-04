@@ -29,6 +29,17 @@ impl Action {
     }
 }
 
+/// When `run`, `bench`, and `profile` fetch missing default inputs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Download {
+    /// Fetch missing inputs when online and the runtime can describe them.
+    Missing,
+    /// `--download`: report every input and fail if fetching is impossible.
+    Always,
+    /// `--no-download`, `--input`, or a command that reads no inputs.
+    Never,
+}
+
 pub(crate) struct Request {
     pub build: BuildOptions,
     pub action: Action,
@@ -40,7 +51,7 @@ pub(crate) struct Request {
     pub json: bool,
     pub day_template: Option<PathBuf>,
     pub dry_run: bool,
-    pub download: bool,
+    pub download: Download,
     pub session_file: Option<PathBuf>,
     pub open: bool,
     pub smoke: bool,
@@ -180,12 +191,19 @@ fn action_command(action: Action) -> Command {
             )
             .arg(flag(
                 "download",
-                "Fetch missing default inputs before executing",
+                "Report every default input and fail if missing ones cannot be fetched",
             ))
+            .arg(
+                flag(
+                    "no-download",
+                    "Never fetch missing default inputs (fetched by default unless offline)",
+                )
+                .conflicts_with("download"),
+            )
             .arg(
                 value("session-file", "Override the shared session source")
                     .value_parser(clap::value_parser!(PathBuf))
-                    .requires("download"),
+                    .conflicts_with("no-download"),
             );
     }
     if action == Action::Input {
@@ -562,7 +580,16 @@ pub(crate) fn parse(mut args: Vec<OsString>) -> Result<Request, clap::Error> {
             == Some(&aoc_harness::RunFormat::Json),
         day_template: get_path("day-template"),
         dry_run: get_flag("dry-run"),
-        download: get_flag("download"),
+        download: if get_flag("download") {
+            Download::Always
+        } else if matches!(action, Action::Run | Action::Bench | Action::Profile)
+            && !get_flag("no-download")
+            && get_path("input").is_none()
+        {
+            Download::Missing
+        } else {
+            Download::Never
+        },
         session_file,
         open: get_flag("open"),
         smoke: get_flag("smoke"),
@@ -691,6 +718,34 @@ mod tests {
             ["run", "--year", "2019"].map(OsString::from)
         );
         assert!(credentials.is_err());
+    }
+
+    #[test]
+    fn executing_commands_fetch_missing_inputs_by_default() {
+        let download = |args: &[&str]| {
+            parse(args.iter().map(OsString::from).collect())
+                .unwrap()
+                .download
+        };
+
+        for action in ["run", "bench", "profile"] {
+            assert_eq!(download(&[action]), Download::Missing, "{action}");
+            assert_eq!(download(&[action, "--download"]), Download::Always);
+            assert_eq!(download(&[action, "--no-download"]), Download::Never);
+            assert_eq!(
+                download(&[action, "--day", "1", "--input", "x"]),
+                Download::Never
+            );
+        }
+        for action in ["list", "input", "generate"] {
+            let args: &[&str] = if action == "generate" {
+                &[action, "--day", "1"]
+            } else {
+                &[action]
+            };
+
+            assert_eq!(download(args), Download::Never, "{action}");
+        }
     }
 
     #[test]

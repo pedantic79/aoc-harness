@@ -147,7 +147,7 @@ Benchmarks include all variants in scope.
 
 ## Downloading inputs
 
-For automatic downloads, sign in to [Advent of Code](https://adventofcode.com)
+To download inputs, sign in to [Advent of Code](https://adventofcode.com)
 and copy the value of its `session` cookie from your browser's developer tools.
 Save only the raw token in `$HOME/.adventofcode.session`, the same file used by
 [aoc-cli](https://github.com/scarvalhojr/aoc-cli). On Unix, restrict its permissions
@@ -192,8 +192,8 @@ input-dir = "../advent-of-code-input"
 The layout under that directory stays `{year}/day{day}.txt`. A relative path
 starts in the directory containing that `Cargo.toml`, not where you run the
 command, so running from a workspace root with `--package` or from elsewhere with
-`--manifest-path` finds the same files. `input`, `--download`, `run`, `bench`,
-`profile`, and `aoc_harness::input!` all read and write this directory.
+`--manifest-path` finds the same files. `input`, `run`, `bench`, `profile`, and
+`aoc_harness::input!` all read and write this directory.
 `input-dir` requires `aoc-harness` 0.5.0 or later; older runtimes ignore it and
 read `input/`. `cargo update` doesn't cross a 0.x release, so upgrade with
 `cargo add aoc-harness@0.5.0`.
@@ -295,11 +295,16 @@ identifies the day, part, variant, phase, and message; otherwise it is `null`.
 Each disagreement identifies its day, part, and variants with their answers.
 JSON and human reports use the same exit status.
 
-Downloads happen only when requested. Add `--download` to `run`, `bench`, or
-`profile` to fetch missing inputs before execution:
+`run`, `bench`, and `profile` download missing inputs for the selected days
+before execution, using your session token. Cached inputs are used as-is and
+nothing is contacted when every input exists. Downloads are skipped with
+`--no-download`, `--input PATH`, `--offline`, or `CARGO_NET_OFFLINE=true`.
+`--download` lists every input and fails if a missing one cannot be fetched,
+even when offline mode comes from `CARGO_NET_OFFLINE`:
 
 ```sh
-cargo aoc-harness run --day 1 --download
+cargo aoc-harness run --day 1               # fetches day 1 if it's missing
+cargo aoc-harness run --day 1 --no-download # never contacts Advent of Code
 ```
 
 ## Starting another day
@@ -384,9 +389,8 @@ cargo aoc-harness generate --day 5 --template starters/alternate.rs --dry-run
 ```
 
 For scripts that used `input --generate` or `run --generate`, call
-`cargo aoc-harness generate --day 2` as a separate step. To download input
-and execute the new day after implementing it, use
-`cargo aoc-harness run --day 2 --download`.
+`cargo aoc-harness generate --day 2` as a separate step. After implementing the
+new day, `cargo aoc-harness run --day 2` downloads its input and executes it.
 
 ## Benchmarking solutions
 

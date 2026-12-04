@@ -35,11 +35,12 @@ features this CLI doesn't recognize, the CLI asks you to run
 and `--solution all` as `--all-days` and `--all-solutions`; `--year all`, and
 `--day all` with `--part`, need 0.6.0.
 
-Run `cargo aoc-harness --help` for commands. Downloads happen only when requested
-with `input` or `--download`. They share the user-managed
-`$HOME/.adventofcode.session` raw token file with aoc-cli. Personal input files
-should stay out of Git. `input -d 1` and `input --day all` use the selected package's
-`aoc_lib!` year, even when downloading in a later calendar year, without compiling
+Run `cargo aoc-harness --help` for commands. `input` downloads inputs, and `run`,
+`bench`, and `profile` download missing ones for the selected days unless given
+`--no-download`, `--input`, `--offline`, or `CARGO_NET_OFFLINE=true`. Downloads
+share the user-managed `$HOME/.adventofcode.session` raw token file with aoc-cli.
+Personal input files should stay out of Git. `input -d 1` and `input --day all`
+use the selected package's `aoc_lib!` year, even when downloading in a later calendar year, without compiling
 unfinished solvers.
 
 A crate that registers several events with `aoc_lib! { years = { 2019 => y2019,

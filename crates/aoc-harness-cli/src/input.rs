@@ -174,6 +174,17 @@ fn cached(inputs: &InputDir, year: u16, day: u8) -> Result<Option<std::path::Pat
     }
 }
 
+/// The days among `days` with no cached input.
+pub(crate) fn missing(inputs: &InputDir, year: u16, days: &[u8]) -> Result<Vec<u8>, String> {
+    let mut missing = Vec::new();
+    for &day in days {
+        if cached(inputs, year, day)?.is_none() {
+            missing.push(day);
+        }
+    }
+    Ok(missing)
+}
+
 fn publish(inputs: &InputDir, year: u16, day: u8, body: &[u8]) -> Result<bool, String> {
     let path = inputs.file(year, day);
     let directory = path.parent().unwrap();
