@@ -4,9 +4,7 @@ use proc_macro::TokenStream;
 use proc_macro2::TokenStream as Tokens;
 use quote::{format_ident, quote};
 use std::path::{Path, PathBuf};
-use syn::{
-    parse_macro_input, punctuated::Punctuated, FnArg, Item, ItemFn, Meta, ReturnType, Token, Type,
-};
+use syn::{punctuated::Punctuated, FnArg, Item, ItemFn, Meta, ReturnType, Token, Type};
 
 #[derive(Clone)]
 struct Registration {
@@ -441,6 +439,20 @@ fn invocation(
     }
 }
 
+/// Parses the function under `#[aoc]` or `#[aoc_generator]`.
+///
+/// An item that is not valid Rust at all is returned unchanged: rustc has already reported
+/// its syntax error, and repeating it from the macro only adds noise.
+fn annotated_function(item: TokenStream) -> Result<ItemFn, TokenStream> {
+    let tokens = Tokens::from(item);
+
+    match syn::parse2::<ItemFn>(tokens.clone()) {
+        Ok(function) => Ok(function),
+        Err(_) if syn::parse2::<Item>(tokens.clone()).is_err() => Err(tokens.into()),
+        Err(error) => Err(error.into_compile_error().into()),
+    }
+}
+
 /// Registers a function that parses the puzzle input for solvers.
 ///
 /// ```rust,ignore
@@ -486,7 +498,10 @@ fn invocation(
 /// not through `cfg_attr`, another macro, `include!`, or a renamed import.
 #[proc_macro_attribute]
 pub fn aoc_generator(args: TokenStream, item: TokenStream) -> TokenStream {
-    let function = parse_macro_input!(item as ItemFn);
+    let function = match annotated_function(item) {
+        Ok(function) => function,
+        Err(output) => return output,
+    };
     let result = (|| {
         let reg = Registration::parse(args.into(), true)?;
         let conditions: Vec<_> = function
@@ -628,7 +643,10 @@ pub fn aoc_generator(args: TokenStream, item: TokenStream) -> TokenStream {
 /// scanning the crate's module tree from [`aoc_lib!`] or [`aoc_main!`].
 #[proc_macro_attribute]
 pub fn aoc(args: TokenStream, item: TokenStream) -> TokenStream {
-    let function = parse_macro_input!(item as ItemFn);
+    let function = match annotated_function(item) {
+        Ok(function) => function,
+        Err(output) => return output,
+    };
     let result = (|| {
         let reg = Registration::parse(args.into(), false)?;
         let conditions: Vec<_> = function
@@ -790,6 +808,43 @@ fn segment(ident: &syn::Ident) -> String {
     syn::ext::IdentExt::unraw(ident).to_string()
 }
 
+/// Parses a module file for scanning, skipping items that do not parse.
+///
+/// Rustc reports syntax errors itself at their exact location. Failing the whole registry
+/// instead would also break every registration in the crate, burying the real error.
+fn parse_source(text: &str) -> Option<syn::File> {
+    if let Ok(file) = syn::parse_file(text) {
+        return Some(file);
+    }
+
+    let tokens: Tokens = text.strip_prefix('\u{feff}').unwrap_or(text).parse().ok()?;
+    let parser = |input: syn::parse::ParseStream<'_>| {
+        use syn::parse::discouraged::Speculative;
+
+        let attrs = input.call(syn::Attribute::parse_inner).unwrap_or_default();
+        let mut items = Vec::new();
+        while !input.is_empty() {
+            let fork = input.fork();
+            match fork.parse::<Item>() {
+                Ok(item) => {
+                    input.advance_to(&fork);
+                    items.push(item);
+                }
+                Err(_) => {
+                    input.parse::<proc_macro2::TokenTree>()?;
+                }
+            }
+        }
+
+        Ok(syn::File {
+            shebang: None,
+            attrs,
+            items,
+        })
+    };
+    syn::parse::Parser::parse2(parser, tokens).ok()
+}
+
 fn scan(
     path: &Path,
     file: &Path,
@@ -813,7 +868,10 @@ fn scan(
                             continue;
                         };
                         let generator = kind == "aoc_generator";
-                        let reg = Registration::parse(list.tokens.clone(), generator)?;
+                        // The attribute reports its own argument errors at the right span.
+                        let Ok(reg) = Registration::parse(list.tokens.clone(), generator) else {
+                            continue;
+                        };
                         let mut cfg = inherited.to_vec();
                         cfg.extend(cfgs(&function.attrs));
                         out.found.push(Found {
@@ -876,9 +934,11 @@ fn scan(
                             format!("cannot read {}: {e}", source.display()),
                         )
                     })?;
-                    let parsed = syn::parse_file(&text)?;
-                    cfg.extend(cfgs(&parsed.attrs));
                     out.sources.push(source.clone());
+                    let Some(parsed) = parse_source(&text) else {
+                        continue;
+                    };
+                    cfg.extend(cfgs(&parsed.attrs));
                     let directory = if source.file_name().unwrap() == "mod.rs" {
                         source.parent().unwrap().to_owned()
                     } else {

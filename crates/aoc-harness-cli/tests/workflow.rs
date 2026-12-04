@@ -1404,6 +1404,72 @@ aoc_harness::aoc_lib! { year=2025 }
 }
 
 #[test]
+fn source_errors_report_once_without_breaking_other_registrations() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .unwrap()
+        .parent()
+        .unwrap();
+    let target = root.join("target");
+    let temp = tempfile::Builder::new()
+        .prefix("source errors ")
+        .tempdir_in(&target)
+        .unwrap();
+    let consumer = temp.path().join("consumer");
+    copy_fixture(
+        &root.join("fixtures/years"),
+        &consumer,
+        &root.join("crates/aoc-harness"),
+    );
+    let cli = env!("CARGO_BIN_EXE_cargo-aoc-harness");
+    let run = |args: &[&str]| invoke(cli, &consumer, args, &target, temp.path());
+
+    for (file, original, replacement, diagnostic) in [
+        (
+            "src/y2025/day01.rs",
+            "    raw.lines().count()\n",
+            "    let _ = (1..6).find(|i: | raw.contains(i));\n    raw.lines().count()\n",
+            "expected type",
+        ),
+        (
+            "src/y2025/mod.rs",
+            "mod day01;\n",
+            "mod day01;\nfn oops() { let x = ; }\n",
+            "expected expression",
+        ),
+        (
+            "src/y2025/day01.rs",
+            "#[aoc(day1, part1)]",
+            "#[aoc(day1, prat1)]",
+            "unexpected registration argument",
+        ),
+    ] {
+        let path = consumer.join(file);
+        let source = fs::read_to_string(&path).unwrap();
+        assert!(source.contains(original), "{file} lacks {original:?}");
+        fs::write(&path, source.replacen(original, replacement, 1)).unwrap();
+
+        let output = run(&["list", "--profile", "dev"]);
+        fs::write(&path, &source).unwrap();
+
+        let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+        let errors: Vec<_> = stderr
+            .lines()
+            .filter(|line| line.starts_with("error"))
+            .filter(|line| {
+                !line.contains("could not compile") && !line.contains("Cargo build failed")
+            })
+            .collect();
+        assert_eq!(
+            errors.len(),
+            1,
+            "{diagnostic}: expected one error in:\n{stderr}"
+        );
+        failure(output, diagnostic);
+    }
+}
+
+#[test]
 fn debug_symbols_override_profiles_without_changing_optimization() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()
