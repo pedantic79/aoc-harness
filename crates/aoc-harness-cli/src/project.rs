@@ -1,10 +1,11 @@
-use crate::{reports, BuildOptions};
+use crate::{color_enabled, reports, BuildOptions};
+use clap::ColorChoice;
 use serde_json::Value;
 use std::{
     collections::hash_map::DefaultHasher,
     ffi::OsString,
     hash::{Hash, Hasher},
-    io::{BufRead, BufReader},
+    io::{self, BufRead, BufReader, IsTerminal},
     path::{Path, PathBuf},
     process::{Command, Stdio},
 };
@@ -19,6 +20,32 @@ fn common(command: &mut Command, options: &BuildOptions) {
     }
     for config in &options.config {
         command.arg("--config").arg(config);
+    }
+}
+
+/// Mirrors Cargo's `CARGO_TERM_COLOR` override so relayed diagnostics match Cargo's own output.
+fn cargo_color_choice(value: Option<&str>) -> ColorChoice {
+    match value {
+        Some("always") => ColorChoice::Always,
+        Some("never") => ColorChoice::Never,
+        _ => ColorChoice::Auto,
+    }
+}
+
+/// Cargo only embeds ANSI colors in JSON diagnostics when asked to.
+fn build_message_format() -> &'static str {
+    let choice = cargo_color_choice(std::env::var("CARGO_TERM_COLOR").ok().as_deref());
+    let color = color_enabled(
+        choice,
+        io::stderr().is_terminal(),
+        std::env::var_os("NO_COLOR").is_some_and(|v| !v.is_empty()),
+        std::env::var_os("TERM").is_some_and(|v| v == "dumb"),
+    );
+
+    if color {
+        "--message-format=json-diagnostic-rendered-ansi"
+    } else {
+        "--message-format=json"
     }
 }
 
@@ -321,7 +348,7 @@ pub(crate) fn build_bridge(
     let mut build = cargo();
     build
         .current_dir(consumer_dir)
-        .args(["build", "--message-format=json", "--manifest-path"])
+        .args(["build", build_message_format(), "--manifest-path"])
         .arg(bridge.join("Cargo.toml"))
         .arg("--target-dir")
         .arg(target_dir)
@@ -373,4 +400,23 @@ pub(crate) fn build_bridge(
         executable,
         lockfile: bridge_lock,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cargo_color_choice_follows_cargo_term_color() {
+        let cases = [
+            (Some("always"), ColorChoice::Always),
+            (Some("never"), ColorChoice::Never),
+            (Some("auto"), ColorChoice::Auto),
+            (None, ColorChoice::Auto),
+        ];
+
+        for (value, expected) in cases {
+            assert_eq!(cargo_color_choice(value), expected, "{value:?}");
+        }
+    }
 }
