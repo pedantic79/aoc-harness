@@ -3,6 +3,7 @@ use serde_json::{json, Value};
 use std::{
     collections::BTreeMap,
     ffi::OsString,
+    panic::AssertUnwindSafe,
     process::{Command, Stdio},
     time::{Duration, Instant},
 };
@@ -98,20 +99,48 @@ impl Registry {
         selected: &[&Solution],
         inputs: &BTreeMap<u8, String>,
     ) -> YearRun {
-        let mut invocations = Vec::with_capacity(selected.len());
+        let human = options.format == RunFormat::Human;
+        let mut results = Vec::with_capacity(selected.len());
         let mut failure = None;
         let mut generator = Duration::ZERO;
         let mut solver = Duration::ZERO;
+        let mut reporting = Duration::ZERO;
 
+        if human {
+            println!("AOC {}\n", self.year);
+        }
+
+        // Each answer is printed as soon as it is known, so a slow later part
+        // never hides an earlier one. Display may be expensive or have side
+        // effects: format exactly once, use that string everywhere, and keep
+        // formatting and printing out of the full-run total.
         let start = Instant::now();
-        share_input(
-            selected,
-            inputs,
-            |solution, shared, last| match (solution.run)(shared, last) {
+        share_input(selected, inputs, |solution, shared, last| {
+            match caught(|| (solution.run)(shared, last)) {
                 Ok(invocation) => {
-                    generator += invocation.generator;
-                    solver += invocation.solver;
-                    invocations.push((solution, invocation));
+                    let pause = Instant::now();
+                    let Invocation {
+                        answer,
+                        generator: generated,
+                        solver: solved,
+                        shared,
+                    } = invocation;
+                    let result = Completed {
+                        solution,
+                        answer: answer.to_string(),
+                        generator: generated,
+                        solver: solved,
+                        shared,
+                    };
+                    drop(answer);
+                    if human {
+                        print_result(&result);
+                    }
+                    results.push(result);
+                    reporting += pause.elapsed();
+
+                    generator += generated;
+                    solver += solved;
                     true
                 }
                 Err(error) => {
@@ -123,32 +152,10 @@ impl Registry {
                     ));
                     false
                 }
-            },
-        );
-        let elapsed = start.elapsed();
+            }
+        });
+        let elapsed = start.elapsed().saturating_sub(reporting);
 
-        // Display may be expensive or have side effects. Format exactly once,
-        // outside the full-run timer, and use that string everywhere.
-        let results: Vec<_> = invocations
-            .into_iter()
-            .map(
-                |(
-                    solution,
-                    Invocation {
-                        answer,
-                        generator,
-                        solver,
-                        shared,
-                    },
-                )| Completed {
-                    solution,
-                    answer: answer.to_string(),
-                    generator,
-                    solver,
-                    shared,
-                },
-            )
-            .collect();
         let disagreements = if options.all_solutions() {
             disagreements(&results)
         } else {
@@ -176,25 +183,7 @@ impl Registry {
             "disagreements": disagreements,
         });
 
-        if options.format == RunFormat::Human {
-            println!("AOC {}\n", self.year);
-            for result in &results {
-                let solution = result.solution;
-                let variant = if solution.named {
-                    format!(" - {}", solution.name)
-                } else {
-                    String::new()
-                };
-                let generator = if result.shared {
-                    "shared".to_owned()
-                } else {
-                    format!("{:?}", result.generator)
-                };
-                println!(
-                    "Day {} - Part {}{}: {}\n\tgenerator: {generator},\n\trunner: {:?}\n",
-                    solution.day, solution.part, variant, result.answer, result.solver
-                );
-            }
+        if human {
             let scope = self.scope(options);
             let status = if failure.is_some() {
                 "Partial run"
@@ -231,6 +220,41 @@ impl Registry {
             failed,
         }
     }
+}
+
+fn print_result(result: &Completed<'_>) {
+    let solution = result.solution;
+    let variant = if solution.named {
+        format!(" - {}", solution.name)
+    } else {
+        String::new()
+    };
+    let generator = if result.shared {
+        "shared".to_owned()
+    } else {
+        format!("{:?}", result.generator)
+    };
+
+    println!(
+        "Day {} - Part {}{}: {}\n\tgenerator: {generator},\n\trunner: {:?}\n",
+        solution.day, solution.part, variant, result.answer, result.solver
+    );
+}
+
+/// Runs one solution, turning a panic, such as `todo!()` in an unfinished
+/// part, into an error so the results completed before it are still reported.
+/// The panic hook has already printed the message and location to stderr.
+/// The run stops after a failure, so no state the panic interrupted is reused.
+fn caught(run: impl FnOnce() -> Result<Invocation, Error>) -> Result<Invocation, Error> {
+    std::panic::catch_unwind(AssertUnwindSafe(run)).unwrap_or_else(|payload| {
+        let message = payload
+            .downcast_ref::<&str>()
+            .copied()
+            .or_else(|| payload.downcast_ref::<String>().map(String::as_str))
+            .unwrap_or("non-string payload");
+
+        Err(Error::message(format!("panicked: {message}")))
+    })
 }
 
 // A separate process lets all solution output (including native writes and

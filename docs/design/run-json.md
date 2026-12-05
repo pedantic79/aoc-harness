@@ -29,12 +29,15 @@ Each year's report:
   answer as a string. Preserve whitespace and line breaks, including in answers
   that look like numbers.
 - Report per-result generator and solver durations and run totals in integer
-  nanoseconds. Format answers and serialize the report after the full-run timer
-  stops. Since `aoc-harness` 0.7.0, `generator_shared` marks a result whose input
+  nanoseconds. Format each answer once, as soon as its solver finishes, and
+  leave that time out of the full-run total. Serialize the report after the
+  run. Since `aoc-harness` 0.7.0, `generator_shared` marks a result whose input
   was generated for an earlier solver of the same day; its `generator_ns` is 0, so
   totals count each generation once.
 - Include the run outcome. On a generator or solver error, report the completed
-  results and identify the failed implementation and phase. With `--solution all`,
+  results and identify the failed implementation and phase. A panic is reported
+  the same way with a `null` phase, because the runner cannot tell whether the
+  generator or the solver panicked. With `--solution all`,
   include any [variant disagreements](variant-agreement.md). The exit status follows
   the same rules as the human-readable run.
 - Keep build messages, download progress, and output printed by solution code

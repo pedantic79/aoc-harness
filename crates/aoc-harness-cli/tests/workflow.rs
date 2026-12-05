@@ -2213,6 +2213,44 @@ aoc_harness::aoc_lib! { year = 2025 }
 
     assert!(!output.status.success());
     assert_eq!(value["failure"]["phase"], "solver");
+
+    // An unfinished part that panics still reports the parts completed before
+    // it, and each answer is printed before the next solver starts.
+    fs::write(
+        consumer.join("src/lib.rs"),
+        r#"
+#[aoc_harness::aoc(day1, part1)] fn first(_: &str) -> i32 { -42 }
+#[aoc_harness::aoc(day1, part2)] fn second(_: &str) -> i32 { println!("part 2 started"); todo!() }
+aoc_harness::aoc_lib! { year = 2025 }
+"#,
+    )
+    .unwrap();
+    let output = run(&["run", "-d", "1", "--format", "json"]);
+    let value = report(&output);
+    let diagnostics = String::from_utf8_lossy(&output.stderr);
+
+    assert!(!output.status.success());
+    assert_eq!(value["outcome"], "failed");
+    assert_eq!(value["results"].as_array().unwrap().len(), 1);
+    assert_eq!(value["results"][0]["answer"], "-42");
+    assert_eq!(value["failure"]["part"], 2);
+    assert!(value["failure"]["phase"].is_null());
+    assert_eq!(
+        value["failure"]["message"],
+        "day 1 part 2 [default]: panicked: not yet implemented"
+    );
+    assert!(diagnostics.contains("src/lib.rs:3:"));
+
+    let output = run(&["run", "-d", "1"]);
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let diagnostics = String::from_utf8_lossy(&output.stderr);
+
+    assert_eq!(output.status.code(), Some(1));
+    let answer = stdout.find("Day 1 - Part 1: -42").unwrap();
+    let started = stdout.find("part 2 started").unwrap();
+    assert!(answer < started, "{stdout}");
+    assert!(stdout.contains("Partial run"));
+    assert!(diagnostics.contains("panicked: not yet implemented"));
 }
 
 #[test]

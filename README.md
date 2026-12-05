@@ -124,7 +124,9 @@ to share. Each stacked
 Answers must implement `Display + 'static`. Generators and solvers may return
 `Result<T, E>` where `E` implements `std::error::Error`, or `Option<T>`. An `Err`
 or `None` stops the command with an error identifying the function's day, part,
-variant, and phase. Annotated functions remain ordinary Rust functions that you
+variant, and phase. A panic, such as `todo!()` in an unfinished part, also stops
+`run` with an error naming the day, part, and variant. In both cases the answers
+completed before the failure are still reported. Annotated functions remain ordinary Rust functions that you
 can call from tests.
 
 ### Multiple implementations
@@ -256,8 +258,10 @@ Full run (2025 day 1, 2 selected):
 `runner` measures the solver call. `generator: shared` marks a solver that used
 input generated for an earlier solver; that generation time is counted once,
 under the solver that generated it. The full-run total measures the complete
-selected pass, including parsing and cleanup. Compilation, input file I/O, and
-answer printing happen outside that interval.
+selected pass, including parsing and cleanup. Each answer is printed as soon as
+its solver finishes, so a slow part 2 does not hold back part 1's answer.
+Compilation, input file I/O, and formatting and printing answers are left out of
+that interval.
 
 On Linux and macOS, `run` first reads one byte per page of the executable's
 code. Each solver runs once, so this keeps the page fault for loading a
@@ -275,8 +279,8 @@ not establish correctness; keep tests for known answers.
 
 `run --format json` writes one JSON object to stdout. Build messages, download
 progress, and anything printed by solution code go to stderr. The default
-`--format human` keeps the terminal report. Answers are formatted once after the
-full-run timer stops, and JSON preserves them as strings, including numeric,
+`--format human` keeps the terminal report. Each answer is formatted once, and
+that time is left out of the full-run total. JSON preserves answers as strings, including numeric,
 negative, and multiline answers. The object has an overall `outcome` and a
 `years` array with one report per event year: one entry, or one per year with
 `--year all`. Each report has its `year`, `outcome`, `results`, `totals`,
@@ -292,6 +296,7 @@ when the solver used input generated for an earlier solver; its `generator_ns`
 is then 0. Totals contain `generator_ns`, `solver_ns`, and
 `total_ns`, all integer nanoseconds. On a generator or solver failure, `failure`
 identifies the day, part, variant, phase, and message; otherwise it is `null`.
+A panic is reported the same way with a `null` phase.
 Each disagreement identifies its day, part, and variants with their answers.
 JSON and human reports use the same exit status.
 

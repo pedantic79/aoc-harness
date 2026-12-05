@@ -53,6 +53,10 @@ the [README](../README.md) has the full user documentation.
   and phase (`generator` or `solver`). Results completed before it are kept.
   Returning `Err` is the idiomatic placeholder for an unfinished part; the
   bundled day template does exactly that.
+- A panic, such as `todo!()`, during `run` is reported like an `Err`: earlier
+  results are kept, the command exits with status 1, and the JSON `failure`
+  has a `null` phase and the message `day D part P [variant]: panicked: ...`.
+  The panic's source location is printed to stderr.
 
 ## Generators
 
@@ -174,6 +178,9 @@ part, then registration name (`default` for unnamed ones).
   shared` means the solver reused an earlier solver's value; the full-run
   totals count each generation once. Measure one generator's cost with
   `bench --family generator`.
+- Human output prints each answer as soon as its solver finishes; the summary
+  follows the last one. Formatting and printing answers is excluded from the
+  full-run total.
 - `run` times each solver once. On Linux and macOS it first reads every page
   of the executable's code, so timings exclude the page faults for loading
   that code. Other platforms skip this, so their first calls include those
