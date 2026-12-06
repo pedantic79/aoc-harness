@@ -17,7 +17,7 @@ macros:
 
 ```toml
 [dependencies]
-aoc-harness = "0.7.1"
+aoc-harness = "0.7.2"
 ```
 
 Import the macros through `aoc_harness` in your solution code:
