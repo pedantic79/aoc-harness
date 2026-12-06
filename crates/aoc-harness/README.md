@@ -19,7 +19,7 @@ runtime and re-exports `aoc`, `aoc_generator`, `aoc_lib`, and `aoc_main` from
 
 ```toml
 [dependencies]
-aoc-harness = "0.7.2"
+aoc-harness = "0.7.3"
 ```
 
 ```rust,ignore
@@ -109,6 +109,23 @@ reports, baselines, and profiles in a `<year>/` subdirectory; single-year crates
 keep their existing paths. The
 [migration guide](https://github.com/pedantic79/aoc-harness/blob/main/docs/multi-year-migration.md)
 covers combining per-year crates into one.
+
+To compile only the selected year, use `aoc-harness` 0.7.3 and
+`aoc-harness-cli` 0.8.1 or later. Replace `years` with `year_modules` and remove
+the separate `mod` declarations for those top-level year modules:
+
+```rust,ignore
+aoc_harness::aoc_lib! {
+    year_modules = { 2019 => y2019, 2025 => y2025 },
+    default_year = 2025,
+}
+```
+
+Use `2025 => pub y2025` to preserve a public module. With this form, `run`,
+`bench`, `profile`, and `list --year YEAR` compile only their selected year.
+`--year all`, plain `list`, and direct Cargo builds compile every year.
+Pass `--all-year-modules` to compile every year while leaving year selection to
+the command's defaults or `--year`.
 
 `cargo aoc-harness bench` benchmarks solvers by default. Select any combination
 of `generator`, `solver`, `end-to-end`, and `full-run` with `--family`, for example

@@ -2,7 +2,7 @@ use crate::{project::ConsumerProject, BuildOptions};
 use proc_macro2::{TokenStream, TokenTree};
 use quote::{quote, ToTokens};
 use std::{collections::BTreeSet, path::Path, process::Command};
-use syn::{Item, Meta, Token};
+use syn::{ext::IdentExt, Item, Meta, Token};
 
 fn identifiers(tokens: TokenStream, names: &mut BTreeSet<String>) {
     for token in tokens {
@@ -133,8 +133,12 @@ type Years = Vec<(u16, Vec<String>)>;
 enum Declared {
     /// `year = EXPR`, which maps one year to the crate root.
     Single(Box<syn::Expr>),
-    /// `years = { YEAR => module, ... }`.
-    Multi { years: Years, default: Option<u16> },
+    /// `years = { YEAR => module, ... }` or `year_modules = { YEAR => module, ... }`.
+    Multi {
+        years: Years,
+        default: Option<u16>,
+        declares_modules: bool,
+    },
 }
 
 /// The arguments of `aoc_lib!` that select years. The macro validates the
@@ -142,6 +146,7 @@ enum Declared {
 struct Arguments {
     year: Option<syn::Expr>,
     years: Option<Vec<(syn::Expr, syn::Path)>>,
+    declares_modules: bool,
     default_year: Option<syn::Expr>,
 }
 
@@ -150,6 +155,7 @@ impl syn::parse::Parse for Arguments {
         let mut arguments = Self {
             year: None,
             years: None,
+            declares_modules: false,
             default_year: None,
         };
         while !input.is_empty() {
@@ -159,20 +165,30 @@ impl syn::parse::Parse for Arguments {
                 || syn::Error::new_spanned(&key, format!("{key} is given more than once"));
 
             match key.to_string().as_str() {
-                "years" => {
+                "years" | "year_modules" => {
+                    arguments.declares_modules = key == "year_modules";
                     let content;
                     syn::braced!(content in input);
                     let mut pairs = Vec::new();
                     while !content.is_empty() {
                         let year: syn::Expr = content.parse()?;
                         content.parse::<Token![=>]>()?;
-                        pairs.push((year, content.call(syn::Path::parse_mod_style)?));
+                        let module = if arguments.declares_modules {
+                            content.parse::<syn::Visibility>()?;
+                            content.parse::<syn::Ident>()?.into()
+                        } else {
+                            content.call(syn::Path::parse_mod_style)?
+                        };
+                        pairs.push((year, module));
                         if !content.is_empty() {
                             content.parse::<Token![,]>()?;
                         }
                     }
                     if arguments.years.replace(pairs).is_some() {
-                        return Err(duplicate());
+                        return Err(syn::Error::new_spanned(
+                            key,
+                            "years and year_modules may be given only once and cannot be combined",
+                        ));
                     }
                 }
                 "year" => {
@@ -196,6 +212,13 @@ impl syn::parse::Parse for Arguments {
         }
         Ok(arguments)
     }
+}
+
+pub(crate) fn declares_year_modules(entry: &syn::ItemMacro) -> bool {
+    entry
+        .mac
+        .parse_body::<Arguments>()
+        .is_ok_and(|args| args.declares_modules)
 }
 
 fn literal_year(expr: &syn::Expr, role: &str) -> Result<u16, String> {
@@ -242,10 +265,18 @@ fn declared(source: &str) -> Result<(syn::File, Declared), String> {
         (Some(year), None) => Declared::Single(Box::new(year)),
         (None, Some(pairs)) => {
             let mut years = Vec::new();
+            let key = if arguments.declares_modules {
+                "year_modules"
+            } else {
+                "years"
+            };
             for (year, path) in &pairs {
-                let year = literal_year(year, "each years key")?;
-                let mut module: Vec<_> =
-                    path.segments.iter().map(|s| s.ident.to_string()).collect();
+                let year = literal_year(year, &format!("each {key} key"))?;
+                let mut module: Vec<_> = path
+                    .segments
+                    .iter()
+                    .map(|s| s.ident.unraw().to_string())
+                    .collect();
                 if module.first().is_some_and(|s| s == "crate") {
                     module.remove(0);
                 }
@@ -255,13 +286,24 @@ fn declared(source: &str) -> Result<(syn::File, Declared), String> {
                 .default_year
                 .map(|year| literal_year(&year, "default_year"))
                 .transpose()?;
-            Declared::Multi { years, default }
+            Declared::Multi {
+                years,
+                default,
+                declares_modules: arguments.declares_modules,
+            }
         }
         (Some(_), Some(_)) => {
-            return Err("use either year = ... or years = { ... }, not both".into())
+            let key = if arguments.declares_modules {
+                "year_modules"
+            } else {
+                "years"
+            };
+            return Err(format!(
+                "use either year = ... or {key} = {{ ... }}, not both"
+            ));
         }
         (None, None) => {
-            return Err("expected year = EXPRESSION or years = { YEAR => module, ... }".into())
+            return Err("expected year = EXPRESSION, years = { YEAR => module, ... }, or year_modules = { YEAR => module, ... }".into());
         }
     };
     Ok((parsed, declared))
@@ -366,6 +408,25 @@ fn read_declaration(project: &ConsumerProject) -> Result<(syn::File, Declared), 
     declared(&source).map_err(|e| undetermined(project, e))
 }
 
+/// Choose a focused build only for libraries that opt in with `year_modules`.
+/// Leave source errors and other library layouts to Cargo and the runtime probe.
+pub(crate) fn build_year(
+    project: &ConsumerProject,
+    requested: Option<u16>,
+) -> Result<Option<u16>, String> {
+    match read_declaration(project) {
+        Ok((
+            _,
+            Declared::Multi {
+                years,
+                default,
+                declares_modules: true,
+            },
+        )) => choose(&years, default, requested).map(|(year, _)| Some(year)),
+        _ => Ok(None),
+    }
+}
+
 fn select_with(
     project: &ConsumerProject,
     options: &BuildOptions,
@@ -390,7 +451,7 @@ fn select_with(
                 module: Vec::new(),
             })
         }
-        Declared::Multi { years, default } => {
+        Declared::Multi { years, default, .. } => {
             let (year, module) = choose(&years, default, requested)?;
             Ok(Selection {
                 year: Some(year),
@@ -520,7 +581,7 @@ mod tests {
 
     fn years(source: &str) -> Result<(Years, Option<u16>), String> {
         match declared(source)?.1 {
-            Declared::Multi { years, default } => Ok((years, default)),
+            Declared::Multi { years, default, .. } => Ok((years, default)),
             Declared::Single(_) => Err("single".into()),
         }
     }

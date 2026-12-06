@@ -147,6 +147,13 @@ fn action_command(action: Action) -> Command {
     if execution {
         command = command
             .arg(
+                flag(
+                    "all-year-modules",
+                    "Compile every year module and keep the usual year selection for this command",
+                )
+                .help_heading("Build options"),
+            )
+            .arg(
                 value("part", "Part 1 or 2, numeric or partN")
                     .short('p')
                     .requires("day")
@@ -458,6 +465,7 @@ pub(crate) fn parse(mut args: Vec<OsString>) -> Result<Request, clap::Error> {
         build.profile = "release".into();
     }
     build.debug_info = action == Action::Profile || get_flag("debug-info");
+    build.all_year_modules = get_flag("all-year-modules");
     let mut session_file = get_path("session-file");
     if let Some(("status", status)) = matches.subcommand() {
         session_file = status.get_one::<PathBuf>("session-file").cloned();

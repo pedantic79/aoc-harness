@@ -3,7 +3,7 @@ use std::{
     io::Write,
     path::{Path, PathBuf},
 };
-use syn::{spanned::Spanned, Item};
+use syn::{ext::IdentExt, spanned::Spanned, Item};
 
 struct NewFile {
     path: PathBuf,
@@ -77,12 +77,14 @@ fn inner_cfg(module: &[String], file: &Path) -> String {
 }
 
 /// Find the file and child-module directory of the year module at `module`,
-/// below the library root. Each segment must be one plain `mod name;`
-/// declaration backed by exactly one of `name.rs` or `name/mod.rs`.
+/// below the library root. Each segment must have exactly one of `name.rs` or
+/// `name/mod.rs` and a plain `mod name;` declaration, which `year_modules`
+/// supplies for the top-level year module.
 fn module_source(
     package: &Path,
     library: &Path,
     module: &[String],
+    declares_modules: bool,
 ) -> Result<(PathBuf, PathBuf), String> {
     let mut file = library.to_owned();
     let mut directory = library.parent().unwrap().to_owned();
@@ -105,23 +107,31 @@ fn module_source(
             .items
             .iter()
             .filter_map(|item| match item {
-                Item::Mod(m) if m.ident == segment => Some(m),
+                Item::Mod(m) if m.ident.unraw() == segment => Some(m),
                 _ => None,
             })
             .collect();
-        let [declaration] = declarations[..] else {
-            return Err(ambiguous(&format!(
-                "must be declared exactly once in {}",
-                file.display()
-            )));
-        };
-        if declaration.content.is_some() {
-            return Err(ambiguous("is an inline module"));
-        }
-        if declaration.attrs.iter().any(|a| {
-            a.path().is_ident("cfg") || a.path().is_ident("cfg_attr") || a.path().is_ident("path")
-        }) {
-            return Err(ambiguous("has cfg or path attributes"));
+        if declares_modules && depth == 0 {
+            if !declarations.is_empty() {
+                return Err(ambiguous("is already declared by aoc_lib! year_modules"));
+            }
+        } else {
+            let [declaration] = declarations[..] else {
+                return Err(ambiguous(&format!(
+                    "must be declared exactly once in {}",
+                    file.display()
+                )));
+            };
+            if declaration.content.is_some() {
+                return Err(ambiguous("is an inline module"));
+            }
+            if declaration.attrs.iter().any(|a| {
+                a.path().is_ident("cfg")
+                    || a.path().is_ident("cfg_attr")
+                    || a.path().is_ident("path")
+            }) {
+                return Err(ambiguous("has cfg or path attributes"));
+            }
         }
 
         let candidates = [
@@ -177,15 +187,31 @@ impl ScaffoldPlan {
             .map_err(|e| format!("read source {}: {e}", library.display()))?;
         let library_parsed = syn::parse_file(&library_text)
             .map_err(|e| format!("parse source {}: {e}", library.display()))?;
-        let entries: Vec<_> = library_parsed.items.iter().filter(|item| matches!(item, Item::Macro(m) if m.mac.path.segments.last().is_some_and(|s| s.ident == "aoc_lib"))).collect();
-        if entries.len() != 1 {
+        let entries: Vec<_> = library_parsed
+            .items
+            .iter()
+            .filter_map(|item| match item {
+                Item::Macro(m)
+                    if m.mac
+                        .path
+                        .segments
+                        .last()
+                        .is_some_and(|s| s.ident == "aoc_lib") =>
+                {
+                    Some(m)
+                }
+                _ => None,
+            })
+            .collect();
+        let [entry] = entries[..] else {
             return Err(
                 "scaffolding requires exactly one direct aoc_lib! invocation in the library root"
                     .into(),
             );
-        }
+        };
 
-        let (root, directory) = module_source(package, library, module)?;
+        let declares_modules = crate::source_year::declares_year_modules(entry);
+        let (root, directory) = module_source(package, library, module, declares_modules)?;
         let root = root.as_path();
         let directory = directory.as_path();
         let original =
@@ -303,7 +329,7 @@ impl ScaffoldPlan {
         let mut replacement = original.clone();
         if !files.is_empty() && module.is_empty() {
             // The library root is the target, so its aoc_lib! anchors the declarations.
-            let start = entries[0].span().start();
+            let start = entry.span().start();
             let offset = original
                 .split_inclusive('\n')
                 .take(start.line - 1)

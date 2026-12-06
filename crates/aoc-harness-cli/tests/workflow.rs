@@ -2681,6 +2681,105 @@ fn year_selection_runs_lists_downloads_and_generates_one_event() {
 }
 
 #[test]
+fn managed_year_modules_keep_excluded_edits_out_of_cargo_fingerprints() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let root = root.canonicalize().unwrap();
+    let target = root.join("target");
+    let temp = tempfile::tempdir_in(&target).unwrap();
+    let consumer = temp.path().join("consumer");
+    copy_fixture(
+        &root.join("fixtures/years"),
+        &consumer,
+        &root.join("crates/aoc-harness"),
+    );
+    let library = consumer.join("src/lib.rs");
+    let source = fs::read_to_string(&library).unwrap();
+    let source = source
+        .replace("mod y2019;\nmod y2025;\n\n", "")
+        .replace("years = {", "year_modules = {")
+        .replace("2025 => y2025,", "2025 => pub y2025,");
+    fs::write(&library, &source).unwrap();
+    let cli = env!("CARGO_BIN_EXE_cargo-aoc-harness");
+    let run = |args: &[&str]| {
+        let args = [args, &["--profile", "dev"]].concat();
+        invoke(cli, &consumer, &args, &target, temp.path())
+    };
+
+    let all_tests = invoke(
+        env!("CARGO"),
+        &consumer,
+        &["test", "--lib"],
+        &target,
+        temp.path(),
+    );
+    let older = success(run(&["run", "--year", "2019", "-d", "1"]));
+    let all = success(run(&["run", "--year", "all", "-d", "1"]));
+    let full_default = success(run(&["--all-year-modules", "-d", "1"]));
+    let full_older = success(run(&[
+        "run",
+        "--all-year-modules",
+        "--year",
+        "2019",
+        "-d",
+        "1",
+    ]));
+    let default = success(run(&["run", "-d", "1"]));
+
+    let all_tests = success(all_tests);
+    assert!(all_tests.contains("y2019::day01::tests::"), "{all_tests}");
+    assert!(all_tests.contains("y2025::day01::tests::"), "{all_tests}");
+    assert!(older.contains("Day 1 - Part 1: 658"), "{older}");
+    assert!(
+        all.contains("AOC 2019") && all.contains("AOC 2025"),
+        "{all}"
+    );
+    assert!(default.contains("Day 1 - Part 1: 2"), "{default}");
+    assert!(full_default.contains("Day 1 - Part 1: 2"), "{full_default}");
+    assert!(!full_default.contains("AOC 2019"), "{full_default}");
+    assert!(full_older.contains("Day 1 - Part 1: 658"), "{full_older}");
+    assert!(!full_older.contains("AOC 2025"), "{full_older}");
+
+    let old_day = consumer.join("src/y2019/day01.rs");
+    let original = fs::read_to_string(&old_day).unwrap();
+    fs::write(
+        &old_day,
+        format!("{original}\ncompile_error!(\"archived day was compiled\");\n"),
+    )
+    .unwrap();
+    let focused = run(&["run", "-d", "1"]);
+    let stderr = String::from_utf8(focused.stderr.clone()).unwrap();
+
+    assert!(!stderr.contains("Compiling "), "{stderr}");
+    let focused = success(focused);
+    assert!(focused.contains("Day 1 - Part 1: 2"), "{focused}");
+    failure(run(&["list"]), "archived day was compiled");
+    failure(
+        run(&["run", "--year", "2019", "-d", "1"]),
+        "archived day was compiled",
+    );
+    failure(
+        run(&["run", "--year", "all", "-d", "1"]),
+        "archived day was compiled",
+    );
+    failure(
+        run(&["run", "--all-year-modules", "-d", "1"]),
+        "archived day was compiled",
+    );
+    let listed = success(run(&["list", "--year", "2025"]));
+    assert!(listed.contains("2025 day 2 part 1"), "{listed}");
+
+    let generated = success(run(&["generate", "--year", "2019", "-d", "2"]));
+    let cached = success(run(&["input", "--year", "2019", "-d", "1", "--offline"]));
+    let smoke = success(run(&["bench", "-d", "1", "--smoke"]));
+
+    assert!(generated.contains("y2019/day02.rs"), "{generated}");
+    assert!(consumer.join("src/y2019/day02.rs").is_file());
+    assert!(cached.contains("input/2019/day1.txt"), "{cached}");
+    assert!(smoke.contains("Benchmark smoke passed"), "{smoke}");
+    assert_eq!(fs::read_to_string(&library).unwrap(), source);
+}
+
+#[test]
 fn each_year_keeps_its_own_benchmark_reports_and_baselines() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()

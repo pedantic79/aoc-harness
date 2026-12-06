@@ -16,7 +16,7 @@ project's `Cargo.toml`:
 
 ```toml
 [dependencies]
-aoc-harness = "0.7.2"
+aoc-harness = "0.7.3"
 ```
 
 It provides the runtime and re-exports `aoc`, `aoc_generator`, `aoc_lib`, and
@@ -62,6 +62,19 @@ years that don't register a requested day are skipped. It requires an
 [migration guide](https://github.com/pedantic79/aoc-harness/blob/main/docs/multi-year-migration.md)
 covers combining per-year crates, including an `add-day` recipe that takes a
 year.
+
+With CLI 0.8.1 and `aoc-harness` 0.7.3 or later, a library can opt in with
+`aoc_lib! { year_modules = { 2019 => y2019, 2025 => y2025 }, default_year = 2025 }`.
+The macro declares those top-level modules. `run`, `bench`, and `profile`
+compile the default or requested year. `list --year YEAR` compiles that year,
+and `--year all`, plain `list`, and direct Cargo builds compile every year.
+Edits in an excluded year leave a warm build fresh. `input` and `generate` use
+the source declaration without compiling solutions.
+
+Use `--all-year-modules` on `run`, `bench`, `profile`, or `list` to compile all
+years while keeping the command's usual year selection. For example,
+`cargo aoc-harness --all-year-modules --year 2019 -d 1` compiles all years and
+runs Day 1 of 2019.
 
 Inputs are saved to `input/{year}/day{day}.txt` beside the solution package's
 `Cargo.toml`. Set `input-dir` in that manifest to keep them elsewhere, for

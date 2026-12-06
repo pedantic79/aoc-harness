@@ -888,19 +888,13 @@ fn scan(
             Item::Mod(m) => {
                 let mut cfg = inherited.to_vec();
                 cfg.extend(cfgs(&m.attrs));
+                let name = segment(&m.ident);
                 let mut child = module.to_vec();
-                child.push(segment(&m.ident));
+                child.push(name.clone());
                 out.modules.push(child.clone());
 
                 if let Some((_, items)) = m.content {
-                    scan(
-                        &path.join(m.ident.to_string()),
-                        file,
-                        &child,
-                        items,
-                        &cfg,
-                        out,
-                    )?;
+                    scan(&path.join(&name), file, &child, items, &cfg, out)?;
                 } else {
                     let override_path = m
                         .attrs
@@ -917,11 +911,11 @@ fn scan(
                             None
                         });
                     let source = override_path.map(|p| path.join(p)).unwrap_or_else(|| {
-                        let flat = path.join(format!("{}.rs", m.ident));
+                        let flat = path.join(format!("{name}.rs"));
                         if flat.exists() {
                             flat
                         } else {
-                            path.join(m.ident.to_string()).join("mod.rs")
+                            path.join(&name).join("mod.rs")
                         }
                     });
                     // Absent cfg-disabled modules are legal Rust.
@@ -955,10 +949,21 @@ fn scan(
 
 struct Entry {
     year: Option<syn::Expr>,
-    years: Option<(syn::Ident, Vec<(syn::Expr, syn::Path)>)>,
+    years: Option<YearModules>,
     default_year: Option<(syn::Ident, syn::Expr)>,
     lib: Option<syn::Path>,
     source: Option<String>,
+}
+
+struct YearModules {
+    key: syn::Ident,
+    pairs: Vec<(syn::Expr, syn::Visibility, syn::Path)>,
+}
+
+impl YearModules {
+    fn declares_modules(&self) -> bool {
+        self.key == "year_modules"
+    }
 }
 
 impl syn::parse::Parse for Entry {
@@ -975,20 +980,27 @@ impl syn::parse::Parse for Entry {
             input.parse::<Token![=]>()?;
             match key.to_string().as_str() {
                 "year" if entry.year.is_none() => entry.year = Some(input.parse()?),
-                "years" if entry.years.is_none() => {
+                "years" | "year_modules" if entry.years.is_none() => {
+                    let declares_modules = key == "year_modules";
                     let content;
                     syn::braced!(content in input);
                     let mut pairs = Vec::new();
                     while !content.is_empty() {
                         let year: syn::Expr = content.parse()?;
                         content.parse::<Token![=>]>()?;
-                        let module = content.call(syn::Path::parse_mod_style)?;
-                        pairs.push((year, module));
+                        let (visibility, module) = if declares_modules {
+                            let visibility = content.parse()?;
+                            let name: syn::Ident = content.parse()?;
+                            (visibility, name.into())
+                        } else {
+                            (syn::Visibility::Inherited, content.call(syn::Path::parse_mod_style)?)
+                        };
+                        pairs.push((year, visibility, module));
                         if !content.is_empty() {
                             content.parse::<Token![,]>()?;
                         }
                     }
-                    entry.years = Some((key, pairs));
+                    entry.years = Some(YearModules { key, pairs });
                 }
                 "default_year" if entry.default_year.is_none() => {
                     entry.default_year = Some((key, input.parse()?))
@@ -1000,7 +1012,7 @@ impl syn::parse::Parse for Entry {
                 _ => {
                     return Err(syn::Error::new_spanned(
                         key,
-                        "expected year, years, default_year, lib, or source, each once",
+                        "expected year, years, year_modules, default_year, lib, or source; years and year_modules are mutually exclusive",
                     ))
                 }
             }
@@ -1023,6 +1035,7 @@ struct Event {
     /// Module segments below the crate root; empty for the crate root.
     module: Vec<String>,
     path: Option<syn::Path>,
+    declaration: Option<syn::ItemMod>,
 }
 
 impl Event {
@@ -1085,7 +1098,7 @@ fn module_segments(path: &syn::Path) -> syn::Result<Vec<String>> {
 
 fn mapping(entry: &Entry, executable: bool) -> syn::Result<Mapping> {
     if executable {
-        let multi = entry.years.as_ref().map(|(key, _)| key);
+        let multi = entry.years.as_ref().map(|years| &years.key);
         if let Some(key) = multi.or(entry.default_year.as_ref().map(|(key, _)| key)) {
             return Err(syn::Error::new_spanned(
                 key,
@@ -1095,15 +1108,19 @@ fn mapping(entry: &Entry, executable: bool) -> syn::Result<Mapping> {
     }
 
     match (&entry.year, &entry.years) {
-        (Some(_), Some((key, _))) => Err(syn::Error::new_spanned(
-            key,
-            "use either year = ... or years = { ... }, not both",
+        (Some(_), Some(years)) => Err(syn::Error::new_spanned(
+            &years.key,
+            if years.declares_modules() {
+                "use either year = ... or year_modules = { ... }, not both"
+            } else {
+                "use either year = ... or years = { ... }, not both"
+            },
         )),
         (Some(year), None) => {
             if let Some((key, _)) = &entry.default_year {
                 return Err(syn::Error::new_spanned(
                     key,
-                    "default_year requires years = { ... }",
+                    "default_year requires years = { ... } or year_modules = { ... }",
                 ));
             }
 
@@ -1114,22 +1131,24 @@ fn mapping(entry: &Entry, executable: bool) -> syn::Result<Mapping> {
                     label: None,
                     module: Vec::new(),
                     path: None,
+                    declaration: None,
                 }],
                 default: Some(0),
                 constant: Some(year.clone()),
             })
         }
-        (None, Some((key, pairs))) => {
-            if pairs.is_empty() {
+        (None, Some(years)) => {
+            let key = &years.key;
+            if years.pairs.is_empty() {
                 return Err(syn::Error::new_spanned(
                     key,
-                    "years must map at least one event year to a module",
+                    format!("{key} must map at least one event year to a module"),
                 ));
             }
 
             let mut events: Vec<Event> = Vec::new();
-            for (year, path) in pairs {
-                let label = literal_year(year, "each years key")?;
+            for (year, visibility, path) in &years.pairs {
+                let label = literal_year(year, &format!("each {key} key"))?;
                 if events.iter().any(|e| e.label == Some(label)) {
                     return Err(syn::Error::new_spanned(
                         year,
@@ -1155,12 +1174,17 @@ fn mapping(entry: &Entry, executable: bool) -> syn::Result<Mapping> {
                 }
 
                 let literal = proc_macro2::Literal::u16_unsuffixed(label);
+                let declaration = years.declares_modules().then(|| {
+                    let name = &path.segments[0].ident;
+                    syn::parse_quote!(#visibility mod #name;)
+                });
                 events.push(Event {
                     value: quote!(#literal),
                     argument: quote!(#literal),
                     label: Some(label),
                     module,
                     path: Some(path.clone()),
+                    declaration,
                 });
             }
 
@@ -1171,7 +1195,7 @@ fn mapping(entry: &Entry, executable: bool) -> syn::Result<Mapping> {
                     Some(index.ok_or_else(|| {
                         syn::Error::new_spanned(
                             year,
-                            format!("default_year {label} is not registered in years"),
+                            format!("default_year {label} is not registered in {key}"),
                         )
                     })?)
                 }
@@ -1188,7 +1212,7 @@ fn mapping(entry: &Entry, executable: bool) -> syn::Result<Mapping> {
             if executable {
                 "expected year = 2025 or lib = crate_path"
             } else {
-                "expected year = 2025 or years = { 2025 => y2025, ... }"
+                "expected year = 2025, years = { 2025 => y2025, ... }, or year_modules = { 2025 => y2025, ... }"
             },
         )),
     }
@@ -1285,6 +1309,20 @@ fn binary_source(
 /// without it, commands use the only year or `default_year`. With `years`,
 /// every registration must be inside a mapped module.
 ///
+/// Use `year_modules` to let the macro declare the top-level year modules:
+///
+/// ```rust,ignore
+/// aoc_harness::aoc_lib! {
+///     year_modules = { 2019 => y2019, 2025 => pub y2025 },
+///     default_year = 2025,
+/// }
+/// ```
+///
+/// Each module needs a `name.rs` or `name/mod.rs` beside the library root.
+/// The CLI compiles only the selected year's module for single-year commands.
+/// Plain Cargo builds, `--all-year-modules`, `--year all`, and `list` without
+/// `--year` compile every year. Keep shared code outside the year modules.
+///
 /// The macro scans the module tree from the crate root, following `mod`
 /// declarations and `#[path]`, and honors `#[cfg]` on modules and functions.
 /// Duplicate registrations and conflicting defaults are compile errors.
@@ -1332,7 +1370,7 @@ fn expand_entry(input: TokenStream, executable: bool) -> TokenStream {
             {
                 return Err(syn::Error::new_spanned(
                     lib,
-                    "use aoc_main! { lib = crate_path } without year, years, or source",
+                    "use aoc_main! { lib = crate_path } without year, years, year_modules, or source",
                 ));
             }
             return Ok(quote! { fn main() { ::std::process::exit(#lib::__aoc_harness_main()); } });
@@ -1410,13 +1448,52 @@ fn expand_entry(input: TokenStream, executable: bool) -> TokenStream {
                 format!("cannot read registry source: {e}"),
             )
         })?;
-        let parsed = syn::parse_file(&text)?;
+        let mut parsed = syn::parse_file(&text)?;
         let declarations = parsed.items.iter().filter(|item| matches!(item, Item::Macro(m) if m.mac.path.segments.last().is_some_and(|s| s.ident == "aoc_lib" || s.ident == "aoc_main"))).count();
         if declarations != 1 {
             return Err(syn::Error::new(
                 proc_macro2::Span::call_site(),
                 "declare exactly one aoc_lib! or standalone aoc_main! at the crate root",
             ));
+        }
+
+        let declares_modules = entry
+            .years
+            .as_ref()
+            .is_some_and(YearModules::declares_modules);
+        let mapping_key = if declares_modules {
+            "year_modules"
+        } else {
+            "years"
+        };
+        let build_year_env = "AOC_HARNESS_BUILD_YEAR";
+        let build_year = declares_modules
+            .then(|| std::env::var(build_year_env).ok())
+            .flatten();
+        let build_year = build_year
+            .as_deref()
+            .and_then(|value| value.split_once(':'))
+            .filter(|(_, package)| Path::new(package) == dir)
+            .and_then(|(year, _)| year.parse::<u16>().ok());
+        let mut declarations = Vec::new();
+        for event in &mapping.events {
+            let Some(declaration) = &event.declaration else {
+                continue;
+            };
+            if parsed
+                .items
+                .iter()
+                .any(|item| matches!(item, Item::Mod(module) if module.ident == declaration.ident))
+            {
+                return Err(syn::Error::new_spanned(
+                    &declaration.ident,
+                    "year_modules declares this module; remove its separate mod declaration",
+                ));
+            }
+            if build_year.is_none() || build_year == event.label {
+                parsed.items.push(Item::Mod(declaration.clone()));
+                declarations.push(declaration);
+            }
         }
 
         let mut scanned = Scan {
@@ -1433,6 +1510,9 @@ fn expand_entry(input: TokenStream, executable: bool) -> TokenStream {
         )?;
 
         for event in &mapping.events {
+            if event.declaration.is_some() {
+                continue;
+            }
             if let Some(path) = &event.path {
                 if !scanned.modules.contains(&event.module) {
                     return Err(syn::Error::new_spanned(
@@ -1461,9 +1541,9 @@ fn expand_entry(input: TokenStream, executable: bool) -> TokenStream {
                     "#[aoc]"
                 };
                 let location = match entry.module.first() {
-                    None => "is at the crate root, outside every module mapped by aoc_lib! years; move it into a year module".to_owned(),
+                    None => format!("is at the crate root, outside every module mapped by aoc_lib! {mapping_key}; move it into a year module"),
                     Some(top) => format!(
-                        "is in module `{}`, outside every module mapped by aoc_lib! years; move it into a year module or add `YEAR => {top}` to years",
+                        "is in module `{}`, outside every module mapped by aoc_lib! {mapping_key}; move it into a year module or add `YEAR => {top}` to {mapping_key}",
                         entry.module.join("::")
                     ),
                 };
@@ -1656,6 +1736,8 @@ fn expand_entry(input: TokenStream, executable: bool) -> TokenStream {
         let validations = solutions.iter().zip(&generators).map(
             |(s, g)| quote!(const _: () = crate::__aoc_runtime::validate(&[#(#s),*], &[#(#g),*]);),
         );
+        // Keep the year metadata for explicit input!(year, day) calls and
+        // year-scoped reports. Only compiled modules contribute registrations.
         let registries = mapping
             .events
             .iter()
@@ -1711,9 +1793,20 @@ fn expand_entry(input: TokenStream, executable: bool) -> TokenStream {
                 fn main() { ::std::process::exit(__aoc_harness_main()); }
             }
         });
+        // Cargo tracks option_env! in rustc's dep-info, even though the macro
+        // itself must read the selection before scanning any module files.
+        let track_build_year = declares_modules.then(|| {
+            quote!(
+                const _: ::core::option::Option<&str> = ::core::option_env!(#build_year_env);
+            )
+        });
+        let unmapped_registration = format!("an #[aoc] or #[aoc_generator] registration is outside every module mapped by aoc_lib! {mapping_key}");
+        let unmapped_input = format!("input!(day) is outside every module mapped by aoc_lib! {mapping_key}; call it inside a year module or use input!(year, day)");
 
         Ok(quote! {
             #main
+            #(#declarations)*
+            #track_build_year
             #[doc(hidden)]
             pub use ::#runtime as __aoc_runtime;
             #constant
@@ -1764,7 +1857,7 @@ fn expand_entry(input: TokenStream, executable: bool) -> TokenStream {
 
                 match __aoc_mapped_year(path) {
                     ::core::option::Option::Some(year) => year,
-                    ::core::option::Option::None => ::core::panic!("an #[aoc] or #[aoc_generator] registration is outside every module mapped by aoc_lib! years"),
+                    ::core::option::Option::None => ::core::panic!(#unmapped_registration),
                 }
             }
 
@@ -1779,7 +1872,7 @@ fn expand_entry(input: TokenStream, executable: bool) -> TokenStream {
 
                 match __aoc_mapped_year(path) {
                     ::core::option::Option::Some(year) => year,
-                    ::core::option::Option::None => ::core::panic!("input!(day) is outside every module mapped by aoc_lib! years; call it inside a year module or use input!(year, day)"),
+                    ::core::option::Option::None => ::core::panic!(#unmapped_input),
                 }
             }
 

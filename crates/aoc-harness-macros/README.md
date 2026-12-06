@@ -17,7 +17,7 @@ macros:
 
 ```toml
 [dependencies]
-aoc-harness = "0.7.2"
+aoc-harness = "0.7.3"
 ```
 
 Import the macros through `aoc_harness` in your solution code:
@@ -64,6 +64,15 @@ literals, 2015 or later. Duplicate years, mapped modules that repeat or nest,
 an unregistered `default_year`, combining `year` with `years`, and registrations
 outside every mapped module are compile errors. Standalone `aoc_main!` binaries
 support one year.
+
+Since `aoc-harness-macros` 0.4.2 (with `aoc-harness` 0.7.3), the
+`year_modules = { 2019 => y2019, 2025 => y2025 }` form declares the top-level
+modules and finds their sources beside the library root. Remove separate
+declarations for these modules and use `2025 => pub y2025` for a public one.
+With `aoc-harness-cli` 0.8.1 or later, the macro scans and compiles only the
+selected year for `run`, `bench`, `profile`, and `list --year YEAR`.
+`--all-year-modules`, `--year all`, plain `list`, and direct Cargo builds include
+all year modules. `--all-year-modules` only affects compilation.
 
 See the [repository documentation](https://github.com/pedantic79/aoc-harness).
 Licensed under MIT OR Apache-2.0.

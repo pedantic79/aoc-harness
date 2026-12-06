@@ -21,6 +21,15 @@ the [README](../README.md) has the full user documentation.
   Keys and `default_year` are integer literals. A registration belongs to the
   year whose module contains it, so years reuse day numbers and function names
   freely, and a generator serves only its own year's solvers.
+- To compile only the selected year with `aoc-harness` 0.7.3 and
+  `aoc-harness-cli` 0.8.1 or later, use `year_modules` in place of `years` and
+  remove the separate year module declarations. Each entry names a top-level
+  module, with optional visibility such as `2025 => pub y2025`. Put shared
+  helpers outside the year modules. `run`, `bench`, `profile`, and
+  `list --year YEAR` build one year. `--year all`, plain `list`, and plain
+  Cargo commands such as `cargo test` build all years. Use `--all-year-modules` to
+  compile the full archive while keeping the usual year selection for `run`,
+  `bench`, `profile`, or `list`.
 - A binary target uses `aoc_harness::aoc_main! { lib = crate_name }`, or
   `aoc_main! { year = 2025 }` for a standalone single-year binary.
 

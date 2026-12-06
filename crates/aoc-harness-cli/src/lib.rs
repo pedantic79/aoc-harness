@@ -48,6 +48,8 @@ struct BuildOptions {
     profile: String,
     #[arg(skip)]
     debug_info: bool,
+    #[arg(skip)]
+    all_year_modules: bool,
     /// Compile for a target triple.
     #[arg(long)]
     target: Option<String>,
@@ -356,7 +358,13 @@ fn execute(request: command::Request) -> Result<i32, String> {
         return Ok(0);
     }
 
-    let bridge = build_bridge(&options, &project)?;
+    let build_year =
+        if options.all_year_modules || all_years || (action == Action::List && year.is_none()) {
+            None
+        } else {
+            source_year::build_year(&project, year)?
+        };
+    let bridge = build_bridge(&options, &project, build_year)?;
     let scoped = matches!(action, Action::Bench | Action::Profile);
     let needs_runtime = year.is_some()
         || all_years

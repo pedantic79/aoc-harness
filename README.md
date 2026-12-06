@@ -46,7 +46,7 @@ macros through `aoc_harness` in your solution code.
 
 ```toml
 [dependencies]
-aoc-harness = "0.7.2"
+aoc-harness = "0.7.3"
 ```
 
 Replace `src/lib.rs` with your day modules and event year:
@@ -556,9 +556,9 @@ its own year's solvers. A year's module can be `src/y2019/mod.rs` or
 
 The `years` keys and `default_year` are integer literals, 2015 or later, so the
 CLI can read them without compiling your solutions. Each year maps to a
-different module, and mapped modules can't be nested inside each other. Use
-either `year` or `years`, not both. With one entry in `years`, `default_year` is
-optional. Duplicate years, a `default_year` that isn't in `years`, and a
+different module, and mapped modules can't be nested inside each other. Use one
+year declaration with `year`, `years`, or `year_modules`. With one mapped year,
+`default_year` is optional. Duplicate years, an unregistered `default_year`, and a
 registration outside every mapped module are compile errors.
 
 Select an event with `--year` on `run`, `list`, `bench`, `profile`, `input`, and
@@ -608,6 +608,41 @@ years in a library with `aoc_lib!` and run it with `aoc_main! { lib = ... }`.
 
 To combine existing `advent-of-code-YYYY` crates and a shared utilities crate
 into one, follow the [multi-year migration guide](docs/multi-year-migration.md).
+
+#### Build only the selected year
+
+With `aoc-harness` 0.7.3 and `aoc-harness-cli` 0.8.1 or later, use
+`year_modules` to skip compiling archived solutions during day-to-day work.
+Remove the separate `mod y2019;` and `mod y2025;` declarations and let
+`aoc_lib!` declare them:
+
+```rust
+pub mod common;
+
+aoc_harness::aoc_lib! {
+    year_modules = {
+        2019 => y2019,
+        2025 => y2025,
+    },
+    default_year = 2025,
+}
+```
+
+Each entry names a top-level module backed by `name.rs` or `name/mod.rs` beside
+the library root. Use `2025 => pub y2025` to preserve a public module. Keep
+helpers shared across years in a module such as `common`.
+
+`run`, `bench`, and `profile` build the default or requested year, and
+`list --year YEAR` builds only that year. An edit to another year's source
+doesn't invalidate the selected year's build. Switching years can recompile
+the solution crate. `--year all`, plain `list`, and direct Cargo commands such
+as `cargo test` build every year. The `years` form compiles all declared modules
+and supports nested year module paths.
+
+Use `--all-year-modules` on `run`, `bench`, `profile`, or `list` to compile the
+full archive while keeping the command's usual year selection. For example,
+`cargo aoc-harness --all-year-modules -d 6` builds every year and runs Day 6 of
+the default year. Add `--year 2019` to run Day 6 of 2019 instead.
 
 ### Generator overrides
 

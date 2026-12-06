@@ -220,6 +220,7 @@ pub(crate) struct Bridge {
 pub(crate) fn build_bridge(
     options: &BuildOptions,
     project: &ConsumerProject,
+    build_year: Option<u16>,
 ) -> Result<Bridge, String> {
     let ConsumerProject {
         package,
@@ -263,6 +264,11 @@ pub(crate) fn build_bridge(
         &options.config,
     )
         .hash(&mut hash);
+    // Separate executables so concurrent commands for different years can
+    // each run their own bridge after Cargo releases the target directory lock.
+    if let Some(year) = build_year {
+        year.hash(&mut hash);
+    }
     let name = format!("aoc-harness-bridge-{:016x}", hash.finish());
     let bridge = target_dir.join("aoc-harness").join(&name);
     std::fs::create_dir_all(bridge.join("src")).map_err(|e| format!("create bridge: {e}"))?;
@@ -346,6 +352,14 @@ pub(crate) fn build_bridge(
     }
 
     let mut build = cargo();
+    if let Some(year) = build_year {
+        build.env(
+            "AOC_HARNESS_BUILD_YEAR",
+            format!("{year}:{}", consumer_dir.display()),
+        );
+    } else {
+        build.env_remove("AOC_HARNESS_BUILD_YEAR");
+    }
     build
         .current_dir(consumer_dir)
         .args(["build", build_message_format(), "--manifest-path"])
