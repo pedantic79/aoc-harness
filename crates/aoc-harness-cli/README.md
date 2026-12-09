@@ -100,6 +100,10 @@ already declares only unpadded single-digit modules such as `mod day4;`. Days wh
 an undeclared day file or a mismatched declaration stops generation before
 anything is written. Add `--dry-run` to preview the changes.
 
+rust-analyzer picks up a generated day without a restart when the solution
+project uses `aoc-harness-macros` 0.4.3 or later; run
+`cargo update -p aoc-harness-macros` to get it.
+
 Save a UTF-8 starter module at `templates/day.rs` in your solution package.
 `cargo aoc-harness generate -d 4` picks it up automatically, replacing `@DAY@`
 with `4` and `@YEAR@` with the selected year from that package's `aoc_lib!`.

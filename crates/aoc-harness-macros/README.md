@@ -41,7 +41,14 @@ also registered under the solver's own name. Stacking several
 `aoc-harness-macros` 0.3.3 or later.
 
 Registration discovery scans direct attributes in the selected library or binary
-module tree. Generated adapters preserve borrowed lifetimes and ownership modes.
+module tree. Since `aoc-harness-macros` 0.4.3, the generated wiring is hidden
+from rust-analyzer, which caches the `aoc_lib!` and `aoc_main!` expansions until
+their own tokens change; earlier versions could report errors on attributes
+that `cargo build` accepts until rust-analyzer restarted. rust-analyzer still
+analyzes registered functions, and `cargo check` reports wiring errors such as
+a missing generator or a mismatched solver argument.
+
+Generated adapters preserve borrowed lifetimes and ownership modes.
 Since `aoc-harness-macros` 0.4.0 (with `aoc-harness` 0.7.0), solvers of a day that
 use the same generator registration share one generated value: `&T` solvers
 borrow it, and a `T` or `&mut T` solver takes it only when no later solver of

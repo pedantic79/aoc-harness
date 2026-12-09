@@ -111,7 +111,7 @@ dependencies = [
 
 [[package]]
 name = "aoc-harness-macros"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "proc-macro2",
  "quote",

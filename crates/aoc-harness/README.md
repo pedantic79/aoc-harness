@@ -127,6 +127,14 @@ Use `2025 => pub y2025` to preserve a public module. With this form, `run`,
 Pass `--all-year-modules` to compile every year while leaving year selection to
 the command's defaults or `--year`.
 
+rust-analyzer analyzes registered functions like other code, but not the
+harness wiring between generators and solvers; `cargo check` reports wiring
+errors, and rust-analyzer shows them when it checks on save. This needs
+`aoc-harness-macros` 0.4.3 or later (`cargo update -p aoc-harness-macros`).
+Earlier versions could report errors on new or edited `#[aoc]` and
+`#[aoc_generator]` attributes that `cargo build` accepts until rust-analyzer
+restarted.
+
 `cargo aoc-harness bench` benchmarks solvers by default. Select any combination
 of `generator`, `solver`, `end-to-end`, and `full-run` with `--family`, for example
 `cargo aoc-harness bench --family generator,solver`. Comma-separated values and

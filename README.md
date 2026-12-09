@@ -330,6 +330,20 @@ It skips a day whose module is declared with a matching file, such as
 `mod day04;` with `src/day04.rs`. An undeclared day file, or a declaration
 whose file name doesn't match, stops generation before anything is written.
 
+### rust-analyzer
+
+rust-analyzer analyzes registered functions like any other code, but it
+doesn't check how the harness wires them together: which generator a solver
+gets and whether its output fits the solver's argument. `cargo check` reports
+those errors, and rust-analyzer shows them when it checks on save, as it does
+by default.
+
+This needs `aoc-harness-macros` 0.4.3 or later; in an existing project, run
+`cargo update -p aoc-harness-macros` to get it. Earlier versions could report
+errors on `#[aoc]` and `#[aoc_generator]` attributes that `cargo build` accepts
+after you added a day or edited a registration, until you ran
+**rust-analyzer: Restart server**.
+
 ### Custom day templates
 
 Save your starter module as a UTF-8 file at `templates/day.rs` beside your

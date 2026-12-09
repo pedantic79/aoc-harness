@@ -206,62 +206,44 @@ impl Registration {
 /// The event year of the module expanding a registration. Attribute macros
 /// cannot see the `aoc_lib!` mapping, so the crate root's `__aoc_year_of`
 /// resolves it during const evaluation.
-///
-/// rust-analyzer expands `module_path!()` to the same placeholder in every
-/// module, and its proc-macro spans carry no file or line, so a registration
-/// cannot learn its year there. Crates with one year still resolve, because the
-/// crate root's mapping sees the same placeholder. In crates with several
-/// years, the generated code detects the placeholder and uses the
-/// registration's [`source_key`] in place of the year, which `aoc_lib!`
-/// computes identically from its scan. rustc always uses the year.
-fn year_of_module(function: &ItemFn) -> Tokens {
-    let key = source_key(function);
-    quote!({ crate::__aoc_year_of(::core::module_path!(), #key) })
+fn year_of_module() -> Tokens {
+    quote!({ crate::__aoc_year_of(::core::module_path!()) })
 }
 
-/// A stand-in for the event year where `module_path!()` is unavailable: a
-/// hash of the function's signature and body, which both the attribute and
-/// `aoc_lib!`'s source scan see as the same tokens. Same-named registrations
-/// in different years get different keys unless their code is identical.
+/// The `aoc` argument that marks harness glue; see [`hidden_from_rust_analyzer`].
+const HIDDEN: &str = "__aoc_hidden";
+
+/// An attribute that hides a generated item from rust-analyzer, which sets
+/// `cfg(rust_analyzer)`.
 ///
-/// The hash walks token trees rather than printed text and skips `;`:
-/// rust-analyzer's attribute input adds a `;` after block statements such as
-/// `while … { … }`, which its parse of the file does not.
-fn source_key(function: &ItemFn) -> Tokens {
-    fn feed(hash: &mut u32, text: &str) {
-        for byte in text.bytes().chain([0]) {
-            *hash = (*hash ^ u32::from(byte)).wrapping_mul(0x0100_0193);
-        }
-    }
-    fn walk(hash: &mut u32, tokens: Tokens) {
-        for token in tokens {
-            match token {
-                proc_macro2::TokenTree::Group(group) => {
-                    let (open, close) = match group.delimiter() {
-                        proc_macro2::Delimiter::Parenthesis => ("(", ")"),
-                        proc_macro2::Delimiter::Brace => ("{", "}"),
-                        proc_macro2::Delimiter::Bracket => ("[", "]"),
-                        proc_macro2::Delimiter::None => ("", ""),
-                    };
-                    feed(hash, open);
-                    walk(hash, group.stream());
-                    feed(hash, close);
-                }
-                proc_macro2::TokenTree::Ident(ident) => feed(hash, &ident.to_string()),
-                proc_macro2::TokenTree::Punct(punct) if punct.as_char() == ';' => {}
-                proc_macro2::TokenTree::Punct(punct) => feed(hash, &punct.as_char().to_string()),
-                proc_macro2::TokenTree::Literal(literal) => feed(hash, &literal.to_string()),
-            }
-        }
-    }
+/// Registration glue refers to items `aoc_lib!` generates from its scan of
+/// the module tree. rust-analyzer re-expands `aoc_lib!` only when its own
+/// tokens change, so after a registration or day module changes, its cached
+/// expansion no longer matches the attributes' glue, and it reports errors on
+/// attributes that rustc accepts. Without the glue, rust-analyzer still
+/// analyzes each registered function, and `cargo check` reports harness errors.
+///
+/// `#[cfg(not(rust_analyzer))]` would hide the glue too, but rust-analyzer
+/// fades cfg-disabled code at the registration it came from. Under
+/// `cfg_attr`, `aoc` expands the item with [`hidden`] instead. It goes through
+/// the runtime's `aoc` re-export, which every runtime version provides.
+fn hidden_from_rust_analyzer() -> Tokens {
+    let marker = format_ident!("{HIDDEN}");
+    quote!(#[cfg_attr(rust_analyzer, crate::__aoc_runtime::aoc(#marker))])
+}
 
-    let sig = &function.sig;
-    let block = &function.block;
-    let mut hash: u32 = 0x811c_9dc5;
-    walk(&mut hash, quote!(#sig #block));
-
-    let key = proc_macro2::Literal::u16_unsuffixed((hash ^ (hash >> 16)) as u16);
-    quote!(#key)
+/// Expands an item marked by [`hidden_from_rust_analyzer`] under
+/// rust-analyzer. A function keeps its signature with a placeholder body, so
+/// crate-root functions such as `__aoc_events` still resolve; other items
+/// disappear.
+fn hidden(item: TokenStream) -> TokenStream {
+    match syn::parse::<ItemFn>(item) {
+        Ok(mut function) => {
+            function.block = syn::parse_quote!({ ::core::unreachable!() });
+            quote!(#function).into()
+        }
+        Err(_) => TokenStream::new(),
+    }
 }
 
 fn argument(function: &ItemFn) -> syn::Result<&Type> {
@@ -548,12 +530,14 @@ pub fn aoc_generator(args: TokenStream, item: TokenStream) -> TokenStream {
         let body = converted(&call, fallible, &reg, "generator")
             .unwrap_or_else(|| quote!(::std::result::Result::Ok(#call)));
         let label = format!("generator/{}", reg.label());
-        let year = year_of_module(&function);
+        let year = year_of_module();
+        let hide = hidden_from_rust_analyzer();
 
         Ok(quote! {
             #function
 
             #[doc(hidden)]
+            #hide
             #(#conditions)*
             #[allow(private_interfaces)]
             impl crate::#adapter<#year> {
@@ -643,6 +627,10 @@ pub fn aoc_generator(args: TokenStream, item: TokenStream) -> TokenStream {
 /// scanning the crate's module tree from [`aoc_lib!`] or [`aoc_main!`].
 #[proc_macro_attribute]
 pub fn aoc(args: TokenStream, item: TokenStream) -> TokenStream {
+    if args.to_string() == HIDDEN {
+        return hidden(item);
+    }
+
     let function = match annotated_function(item) {
         Ok(function) => function,
         Err(output) => return output,
@@ -659,7 +647,8 @@ pub fn aoc(args: TokenStream, item: TokenStream) -> TokenStream {
         let name = &function.sig.ident;
         let adapter = reg.adapter(false, name);
         let alias = reg.alias(name);
-        let year = year_of_module(&function);
+        let year = year_of_module();
+        let hide = hidden_from_rust_analyzer();
         let selected = quote!(<crate::#alias<#year> as crate::__aoc_runtime::Select>);
         let argument = invocation(arg, &reg, false, &function.sig.generics)?;
         let call = quote!(#name(::std::hint::black_box(#argument)));
@@ -729,6 +718,7 @@ pub fn aoc(args: TokenStream, item: TokenStream) -> TokenStream {
             #function
 
             #[doc(hidden)]
+            #hide
             #(#conditions)*
             impl crate::#adapter<#year> {
                 #[allow(unused_mut)]
@@ -1028,7 +1018,8 @@ impl syn::parse::Parse for Entry {
 struct Event {
     /// The year as an expression.
     value: Tokens,
-    /// The year as a const generic argument, before `__aoc_year_arg`.
+    /// The year as a const generic argument naming a registration's adapter
+    /// types; it matches what [`year_of_module`] yields in its module.
     argument: Tokens,
     /// The literal year from `years = { ... }`; unknown for `year = EXPR`.
     label: Option<u16>,
@@ -1036,16 +1027,6 @@ struct Event {
     module: Vec<String>,
     path: Option<syn::Path>,
     declaration: Option<syn::ItemMod>,
-}
-
-impl Event {
-    /// The const generic argument naming a registration's adapter types; it
-    /// matches what [`year_of_module`] yields in the registration's module.
-    fn argument(&self, function: &ItemFn) -> Tokens {
-        let year = &self.argument;
-        let key = source_key(function);
-        quote!({ crate::__aoc_year_arg(#year, #key) })
-    }
 }
 
 struct Mapping {
@@ -1127,7 +1108,7 @@ fn mapping(entry: &Entry, executable: bool) -> syn::Result<Mapping> {
             Ok(Mapping {
                 events: vec![Event {
                     value: quote!(crate::__AOC_YEAR),
-                    argument: quote!(crate::__AOC_YEAR),
+                    argument: quote!({ crate::__AOC_YEAR }),
                     label: None,
                     module: Vec::new(),
                     path: None,
@@ -1565,6 +1546,7 @@ fn expand_entry(input: TokenStream, executable: bool) -> TokenStream {
             None => found[index].reg.label(),
         };
 
+        let hide = hidden_from_rust_analyzer();
         let mut diagnostics = Vec::new();
         for (index, a) in found.iter().enumerate() {
             for (other, b) in found.iter().enumerate().skip(index + 1) {
@@ -1579,7 +1561,8 @@ fn expand_entry(input: TokenStream, executable: bool) -> TokenStream {
                     let message = format!("duplicate {kind} identity: {}", label(index));
                     diagnostics.push(quote! {
                         #[cfg(all(#(#conditions),*))]
-                        compile_error!(#message);
+                        #hide
+                        const _: () = { compile_error!(#message); };
                     });
                 }
             }
@@ -1591,7 +1574,7 @@ fn expand_entry(input: TokenStream, executable: bool) -> TokenStream {
         let mut generators = vec![Vec::new(); mapping.events.len()];
         for (index, entry) in found.iter().enumerate() {
             let event = years[index];
-            let year = mapping.events[event].argument(&entry.function);
+            let year = &mapping.events[event].argument;
             let reg = &entry.reg;
             let day = reg.day;
             let part = reg.part.unwrap_or(0);
@@ -1663,7 +1646,8 @@ fn expand_entry(input: TokenStream, executable: bool) -> TokenStream {
                         );
                         diagnostics.push(quote! {
                             #[cfg(all(#(#conditions),*))]
-                            compile_error!(#message);
+                            #hide
+                            const _: () = { compile_error!(#message); };
                         });
                     }
                 }
@@ -1675,9 +1659,10 @@ fn expand_entry(input: TokenStream, executable: bool) -> TokenStream {
                 let conditions = &candidate.cfg;
                 let condition = quote!(all(#(#conditions),*));
                 let generator = candidate.reg.adapter(true, &candidate.function.sig.ident);
-                let generator_year = mapping.events[event].argument(&candidate.function);
+                let generator_year = &mapping.events[event].argument;
                 selections.push(quote! {
                     #[cfg(all(#(#cfg,)* #condition, not(any(#(#higher),*))))]
+                    #hide
                     impl crate::__aoc_runtime::Select for crate::#alias<#year> {
                         type Generator = crate::#generator<#generator_year>;
                         const HAS: bool = true;
@@ -1699,13 +1684,21 @@ fn expand_entry(input: TokenStream, executable: bool) -> TokenStream {
             };
             let fallback = if let Some(wanted) = &reg.generator {
                 let error = format!("no generator named {wanted} for {}", label(index));
-                quote!(compile_error!(#error);)
+                quote!(
+                    const _: () = {
+                        compile_error!(#error);
+                    };
+                )
             } else if reg.borrow {
                 let error = format!(
                     "input = \"borrow\" requires a registered generator for {}",
                     label(index)
                 );
-                quote!(compile_error!(#error);)
+                quote!(
+                    const _: () = {
+                        compile_error!(#error);
+                    };
+                )
             } else if let Some(raw) = raw {
                 quote! {
                     impl crate::__aoc_runtime::Select for crate::#alias<#year> {
@@ -1715,10 +1708,15 @@ fn expand_entry(input: TokenStream, executable: bool) -> TokenStream {
                 }
             } else {
                 let error = format!("no generator registered for {}", label(index));
-                quote!(compile_error!(#error);)
+                quote!(
+                    const _: () = {
+                        compile_error!(#error);
+                    };
+                )
             };
             selections.push(quote! {
                 #[cfg(all(#(#cfg,)* not(any(#(#higher),*))))]
+                #hide
                 #fallback
             });
         }
@@ -1729,12 +1727,13 @@ fn expand_entry(input: TokenStream, executable: bool) -> TokenStream {
         let markers = markers.values().map(|marker| {
             quote! {
                 #[doc(hidden)]
+                #hide
                 #[allow(non_camel_case_types, dead_code)]
                 pub(crate) struct #marker<const YEAR: u16>;
             }
         });
         let validations = solutions.iter().zip(&generators).map(
-            |(s, g)| quote!(const _: () = crate::__aoc_runtime::validate(&[#(#s),*], &[#(#g),*]);),
+            |(s, g)| quote!(#hide const _: () = crate::__aoc_runtime::validate(&[#(#s),*], &[#(#g),*]);),
         );
         // Keep the year metadata for explicit input!(year, day) calls and
         // year-scoped reports. Only compiled modules contribute registrations.
@@ -1824,37 +1823,11 @@ fn expand_entry(input: TokenStream, executable: bool) -> TokenStream {
                 ::core::option::Option::None
             }
 
-            #[doc(hidden)]
-            mod __aoc_module_path_probe {
-                pub(super) const PATH: &str = ::core::module_path!();
-            }
-
-            /// Whether `module_path!()` names the same module everywhere, as
-            /// under rust-analyzer. rustc always reports a child module's path
-            /// as longer than the crate root's. Without module paths, a
-            /// registration cannot tell which of several years it belongs to.
-            #[doc(hidden)]
-            #[allow(dead_code)]
-            const __AOC_MODULE_PATHS_UNAVAILABLE: bool = !__AOC_SINGLE_YEAR
-                && crate::__aoc_runtime::within_module(::core::module_path!(), __aoc_module_path_probe::PATH);
-
-            /// The const generic argument for a registration's adapter types:
-            /// its year, or its source key without module paths.
-            #[doc(hidden)]
-            #[allow(dead_code)]
-            pub(crate) const fn __aoc_year_arg(year: u16, key: u16) -> u16 {
-                if __AOC_MODULE_PATHS_UNAVAILABLE { key } else { year }
-            }
-
             /// Maps a registration's `module_path!()` to the event year of its
-            /// mapped module, or to its source key without module paths.
+            /// mapped module.
             #[doc(hidden)]
             #[allow(dead_code)]
-            pub(crate) const fn __aoc_year_of(path: &str, key: u16) -> u16 {
-                if __AOC_MODULE_PATHS_UNAVAILABLE {
-                    return key;
-                }
-
+            pub(crate) const fn __aoc_year_of(path: &str) -> u16 {
                 match __aoc_mapped_year(path) {
                     ::core::option::Option::Some(year) => year,
                     ::core::option::Option::None => ::core::panic!(#unmapped_registration),
@@ -1883,6 +1856,7 @@ fn expand_entry(input: TokenStream, executable: bool) -> TokenStream {
             #(#validations)*
 
             #[doc(hidden)]
+            #hide
             pub fn __aoc_events() -> crate::__aoc_runtime::Events {
                 const REGISTRIES: &[crate::__aoc_runtime::Registry] = &[#(#registries),*];
                 crate::__aoc_runtime::Events { default_year: #default, registries: REGISTRIES }
@@ -1903,33 +1877,4 @@ fn expand_entry(input: TokenStream, executable: bool) -> TokenStream {
         })
     })();
     result.unwrap_or_else(syn::Error::into_compile_error).into()
-}
-
-#[cfg(test)]
-mod tests {
-    use super::source_key;
-
-    fn key(source: &str) -> String {
-        let function = syn::parse_str(source).unwrap();
-
-        source_key(&function).to_string()
-    }
-
-    #[test]
-    fn source_key_matches_rust_analyzer_attribute_input() {
-        let parsed = key("fn f(n: u32) -> u32 { let mut s = 0; while s < n { s += 1; } s }");
-        let attribute = key("fn f(n: u32) -> u32 { let mut s = 0; while s < n { s += 1; }; s }");
-        let respaced = key("fn f(n:u32)->u32{let mut s=0;while s<n{s+=1;}s}");
-
-        assert_eq!(parsed, attribute);
-        assert_eq!(parsed, respaced);
-    }
-
-    #[test]
-    fn source_key_separates_same_named_functions() {
-        let older = key("fn part1(raw: &str) -> usize { raw.len() }");
-        let newer = key("fn part1(raw: &str) -> usize { raw.lines().count() }");
-
-        assert_ne!(older, newer);
-    }
 }

@@ -3142,3 +3142,45 @@ fn input_dir_override_is_shared_by_downloads_runs_benchmarks_and_tests() {
     failure(missing, "--offline prevents downloading");
     success(tests);
 }
+
+#[test]
+fn rust_analyzer_sees_registered_functions_without_harness_wiring() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let root = root.canonicalize().unwrap();
+    let target = root.join("target");
+    let temp = tempfile::tempdir_in(&target).unwrap();
+    let consumer = temp.path().join("consumer");
+    copy_fixture(
+        &root.join("fixtures/years"),
+        &consumer,
+        &root.join("crates/aoc-harness"),
+    );
+    // A wiring error that rustc reports from aoc_lib!'s scan. rust-analyzer
+    // caches that scan, so the harness hides its wiring there.
+    let day = consumer.join("src/y2025/day01.rs");
+    let source = fs::read_to_string(&day).unwrap();
+    fs::write(
+        &day,
+        format!("{source}\n#[aoc(day1, part1)]\nfn duplicate(raw: &str) -> usize {{\n    raw.len()\n}}\n"),
+    )
+    .unwrap();
+    let check = |rustflags: &str| {
+        Command::new(env!("CARGO"))
+            .current_dir(&consumer)
+            .args(["check", "--all-targets", "--all-features"])
+            .env("RUSTFLAGS", rustflags)
+            .env("CARGO_TARGET_DIR", temp.path().join("target"))
+            .env("CARGO_NET_OFFLINE", "true")
+            .output()
+            .unwrap()
+    };
+
+    let rustc = check("");
+    let rust_analyzer = check("--cfg rust_analyzer");
+
+    failure(
+        rustc,
+        "duplicate solution identity: 2025 day1/part1/default",
+    );
+    success(rust_analyzer);
+}

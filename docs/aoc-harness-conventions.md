@@ -46,6 +46,12 @@ the [README](../README.md) has the full user documentation.
   conditional registration. Attributes produced by `cfg_attr`, another macro,
   `include!`, or a renamed import are invisible to the harness.
 - Annotated functions stay ordinary Rust functions: tests call them directly.
+- rust-analyzer checks the bodies and signatures of registered functions but
+  not the harness wiring: generator selection, argument compatibility,
+  duplicate identities. `cargo check` reports those. With
+  `aoc-harness-macros` before 0.4.3, rust-analyzer can flag attributes that
+  `cargo check` accepts; trust `cargo check`, and restarting rust-analyzer
+  clears them.
 - Duplicate identities, two explicit defaults for one part, and several named
   solvers with no unnamed one and no `default` all fail to compile.
 
