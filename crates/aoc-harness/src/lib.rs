@@ -47,8 +47,8 @@ impl Error {
         error: E,
     ) -> Self {
         let mut error = Self::message(format!(
-            "day {day} part {} [{name}] {phase}: {error}",
-            part.map(|p| p.to_string()).unwrap_or_else(|| "*".into())
+            "day {day} {} [{name}] {phase}: {error}",
+            part_scope(part)
         ));
         error.phase = Some(phase.into());
         error
@@ -56,15 +56,21 @@ impl Error {
 
     pub fn no_value(day: u8, part: Option<u8>, name: &str, phase: &str) -> Self {
         let mut error = Self::message(format!(
-            "day {day} part {} [{name}] {phase}: returned None",
-            part.map(|p| p.to_string()).unwrap_or_else(|| "*".into())
+            "day {day} {} [{name}] {phase}: returned None",
+            part_scope(part)
         ));
         error.phase = Some(phase.into());
         error
     }
 
+    /// Prefixes the message with a solution's identity. Part [`BOTH`] names
+    /// both parts.
     pub fn context(mut self, day: u8, part: u8, name: &str) -> Self {
-        self.message = format!("day {day} part {part} [{name}]: {}", self.message);
+        self.message = format!(
+            "day {day} {} [{name}]: {}",
+            part_scope(Some(part)),
+            self.message
+        );
         self
     }
 
@@ -82,8 +88,41 @@ impl fmt::Display for Error {
 }
 impl StdError for Error {}
 
+/// Names a registration's part in messages: `part 1`, `parts 1+2` for
+/// [`BOTH`], or `part *` for a generator that serves every part.
+fn part_scope(part: Option<u8>) -> String {
+    match part {
+        None => "part *".into(),
+        Some(BOTH) => "parts 1+2".into(),
+        Some(part) => format!("part {part}"),
+    }
+}
+
+/// The [`Solution::part`] of a `#[aoc(dayN, both)]` solver, which answers
+/// both parts with one call.
+pub const BOTH: u8 = 0;
+
+/// The answers a `both` solver returns: a 2-tuple of part 1 and part 2.
+#[doc(hidden)]
+#[diagnostic::on_unimplemented(
+    message = "a `both` solver must return a 2-tuple of answers, found `{Self}`",
+    label = "expected `(part1, part2)`",
+    note = "each answer implements `Display + 'static`; one outer `Result` or `Option` is unwrapped first"
+)]
+pub trait Both {
+    fn answers(self) -> Vec<Box<dyn fmt::Display>>;
+}
+
+impl<A: fmt::Display + 'static, B: fmt::Display + 'static> Both for (A, B) {
+    fn answers(self) -> Vec<Box<dyn fmt::Display>> {
+        vec![Box::new(self.0), Box::new(self.1)]
+    }
+}
+
 pub struct Invocation {
-    pub answer: Box<dyn fmt::Display>,
+    /// One answer per part the solution answers: part 1 then part 2 for a
+    /// [`BOTH`] solution, otherwise its only part.
+    pub answers: Vec<Box<dyn fmt::Display>>,
     /// Zero when the input was generated for an earlier solution.
     pub generator: Duration,
     pub solver: Duration,
@@ -94,6 +133,7 @@ pub struct Invocation {
 #[derive(Clone, Copy)]
 pub struct Solution {
     pub day: u8,
+    /// 1 or 2, or [`BOTH`] for a solution that answers both parts.
     pub part: u8,
     pub name: &'static str,
     pub named: bool,
@@ -110,6 +150,25 @@ pub struct Solution {
 }
 
 impl Solution {
+    /// Whether this solution answers both parts with one call.
+    pub const fn combined(&self) -> bool {
+        self.part == BOTH
+    }
+
+    /// Whether this solution answers `part`.
+    pub const fn answers(&self, part: u8) -> bool {
+        self.part == part || self.combined()
+    }
+
+    /// The parts this solution answers, in order.
+    pub fn parts(&self) -> &'static [u8] {
+        match self.part {
+            BOTH => &[1, 2],
+            1 => &[1],
+            _ => &[2],
+        }
+    }
+
     /// Runs this solution alone, with freshly generated input.
     pub fn run_alone(&self, raw: &str) -> Result<Invocation, Error> {
         (self.run)(&mut Shared::new(raw), true)
@@ -129,6 +188,43 @@ pub struct Generator {
     pub name: &'static str,
     pub bench: fn(&mut criterion::Criterion, &str),
     pub check: fn(&str) -> Result<(), Error>,
+}
+
+/// A selected solution and the parts it reports.
+///
+/// A [`BOTH`] solution reports a subset of its parts when `--part` narrows the
+/// selection, or when a separate solution is the default for the other part.
+/// It still runs once and does the work of both parts.
+#[derive(Clone, Copy)]
+pub struct Selected<'a> {
+    pub solution: &'a Solution,
+    /// The reported parts in order: `[1]`, `[2]`, or `[1, 2]`.
+    pub parts: &'static [u8],
+}
+
+impl Selected<'_> {
+    /// Orders solutions by day, first reported part, then name. Names are
+    /// unique among the solutions answering a part, so this identifies one
+    /// selected solution.
+    pub fn key(&self) -> (u8, u8, &'static str) {
+        (self.day, self.parts[0], self.name)
+    }
+}
+
+impl std::ops::Deref for Selected<'_> {
+    type Target = Solution;
+
+    fn deref(&self) -> &Solution {
+        self.solution
+    }
+}
+
+/// The parts list holding just `part`.
+fn only(part: u8) -> &'static [u8] {
+    match part {
+        1 => &[1],
+        _ => &[2],
+    }
 }
 
 /// The registrations of one event year.
@@ -203,7 +299,7 @@ impl Events {
         let has_day = |registry: &Registry, day: u8| {
             registry.solutions.iter().any(|s| {
                 s.day == day
-                    && options.part.is_none_or(|p| s.part == p)
+                    && options.part.is_none_or(|p| s.answers(p))
                     && options.solution_name().is_none_or(|n| s.name == n)
             })
         };
@@ -481,35 +577,27 @@ const fn equal(a: &str, b: &str) -> bool {
 }
 
 /// Evaluated by `aoc_lib!` at compile time, after Rust applies cfg attributes.
+/// A [`BOTH`] solution counts as a solution of each part.
 pub const fn validate(solutions: &[Solution], generators: &[Generator]) {
     let mut i = 0;
     while i < solutions.len() {
         let a = &solutions[i];
-        let mut count = 0;
-        let mut unnamed = 0;
-        let mut defaults = 0;
-        let mut j = 0;
+        let mut j = i + 1;
         while j < solutions.len() {
             let b = &solutions[j];
-            if a.day == b.day && a.part == b.part {
-                count += 1;
-                if !b.named {
-                    unnamed += 1;
-                }
-                if b.explicit_default {
-                    defaults += 1;
-                }
-                if i != j && equal(a.name, b.name) {
-                    panic!("duplicate solution identity (day, part, name)");
-                }
+            let overlap = a.part == b.part || a.combined() || b.combined();
+            if a.day == b.day && overlap && equal(a.name, b.name) {
+                panic!("duplicate solution identity (day, part, name); a `both` solution uses its name in part 1 and part 2");
             }
             j += 1;
         }
-        if defaults > 1 {
-            panic!("multiple explicit defaults for one day/part");
-        }
-        if count > 1 && unnamed == 0 && defaults == 0 {
-            panic!("several named solutions: mark one #[aoc(..., default)]");
+
+        let mut part = 1;
+        while part <= 2 {
+            if a.answers(part) {
+                validate_defaults(solutions, a.day, part);
+            }
+            part += 1;
         }
         i += 1;
     }
@@ -526,6 +614,34 @@ pub const fn validate(solutions: &[Solution], generators: &[Generator]) {
             j += 1;
         }
         i += 1;
+    }
+}
+
+/// Checks that one day and part has an unambiguous default solution.
+const fn validate_defaults(solutions: &[Solution], day: u8, part: u8) {
+    let mut count = 0;
+    let mut unnamed = 0;
+    let mut defaults = 0;
+    let mut i = 0;
+    while i < solutions.len() {
+        let s = &solutions[i];
+        if s.day == day && s.answers(part) {
+            count += 1;
+            if !s.named {
+                unnamed += 1;
+            }
+            if s.explicit_default {
+                defaults += 1;
+            }
+        }
+        i += 1;
+    }
+
+    if defaults > 1 {
+        panic!("multiple explicit defaults for one day/part");
+    }
+    if count > 1 && unnamed == 0 && defaults == 0 {
+        panic!("several named solutions: mark one #[aoc(..., default)]");
     }
 }
 
@@ -958,9 +1074,9 @@ fn read_input_file(day: u8, path: &Path) -> Result<String, Error> {
 }
 
 pub struct ExecutionPlan<'a> {
-    pub selected: Vec<&'a Solution>,
-    pub defaults: Vec<&'a Solution>,
-    pub required: Vec<&'a Solution>,
+    pub selected: Vec<Selected<'a>>,
+    pub defaults: Vec<Selected<'a>>,
+    pub required: Vec<Selected<'a>>,
     pub generators: Vec<&'a Generator>,
     filter: Option<regex::Regex>,
     full_label: String,
@@ -992,7 +1108,7 @@ impl ExecutionPlan<'_> {
 }
 
 /// Executes one full-run pass, sharing generated input as `run` does.
-fn full_run(defaults: &[&Solution], inputs: &BTreeMap<u8, String>) -> Result<(), Error> {
+fn full_run(defaults: &[Selected<'_>], inputs: &BTreeMap<u8, String>) -> Result<(), Error> {
     let mut result = Ok(());
     share_input(defaults, inputs, |solution, shared, last| {
         result = (solution.execute)(shared, last)
@@ -1012,7 +1128,29 @@ fn generator_label(g: &Generator) -> String {
 }
 
 fn solution_label(s: &Solution, phase: &str) -> String {
-    format!("{phase}/day{}/part{}/{}", s.day, s.part, s.name)
+    let part = if s.combined() {
+        "both".into()
+    } else {
+        format!("part{}", s.part)
+    };
+    format!("{phase}/day{}/{part}/{}", s.day, s.name)
+}
+
+/// The selected solutions followed by any defaults not among them, in
+/// selection order. Each solution appears once.
+fn merge_required<'a>(selected: &[Selected<'a>], defaults: &[Selected<'a>]) -> Vec<Selected<'a>> {
+    let mut required = selected.to_vec();
+    for default in defaults {
+        if !required
+            .iter()
+            .any(|s| std::ptr::eq(s.solution, default.solution))
+        {
+            required.push(*default);
+        }
+    }
+
+    required.sort_by_key(Selected::key);
+    required
 }
 
 fn positive_seconds(value: &str) -> Result<f64, String> {
@@ -1049,22 +1187,34 @@ impl Registry {
         days
     }
 
-    pub fn select(&self, options: &Options, variants: bool) -> Result<Vec<&Solution>, Error> {
+    /// Selects solutions in order of day, first reported part, then name.
+    /// With `variants`, or a named `--solution`, every matching solution is
+    /// selected; otherwise each day and part selects its default. A [`BOTH`]
+    /// solution is a candidate for each part and reports the parts it is
+    /// selected for.
+    pub fn select(&self, options: &Options, variants: bool) -> Result<Vec<Selected<'_>>, Error> {
         let days = self.selected_days(options);
         if options.input.is_some() && days.len() != 1 {
             return Err(Error::message("--input requires exactly one selected day"));
         }
 
-        let mut candidates: Vec<_> = self
+        let wanted = |part: &u8| options.part.is_none_or(|p| p == *part);
+        let reported = |s: &Solution| -> &'static [u8] {
+            match options.part {
+                Some(part) if s.answers(part) => only(part),
+                Some(_) => &[],
+                None => s.parts(),
+            }
+        };
+        let candidates: Vec<_> = self
             .solutions
             .iter()
             .filter(|s| {
                 (days.is_empty() || days.contains(&s.day))
-                    && options.part.is_none_or(|p| s.part == p)
+                    && !reported(s).is_empty()
                     && options.solution_name().is_none_or(|n| s.name == n)
             })
             .collect();
-        candidates.sort_by_key(|s| (s.day, s.part, s.name));
         if candidates.is_empty()
             || days
                 .iter()
@@ -1075,24 +1225,50 @@ impl Registry {
             ));
         }
 
-        if !variants && options.solution.is_none() {
-            let mut groups: BTreeMap<(u8, u8), Vec<&Solution>> = BTreeMap::new();
-            for s in candidates {
-                groups.entry((s.day, s.part)).or_default().push(s);
-            }
-            candidates = groups
-                .into_values()
-                .map(|group| {
-                    group
+        let mut selected: Vec<_> = if variants || options.solution.is_some() {
+            candidates
+                .into_iter()
+                .map(|solution| Selected {
+                    solution,
+                    parts: reported(solution),
+                })
+                .collect()
+        } else {
+            let mut defaults: Vec<Selected<'_>> = Vec::new();
+            let mut candidate_days: Vec<_> = candidates.iter().map(|s| s.day).collect();
+            candidate_days.sort_unstable();
+            candidate_days.dedup();
+            for day in candidate_days {
+                for part in [1, 2].iter().filter(|p| wanted(p)) {
+                    let group: Vec<_> = candidates
+                        .iter()
+                        .filter(|s| s.day == day && s.answers(*part))
+                        .collect();
+                    let Some(&&chosen) = group
                         .iter()
                         .find(|s| s.explicit_default)
                         .or_else(|| group.iter().find(|s| !s.named))
-                        .copied()
-                        .unwrap_or(group[0])
-                })
-                .collect();
-        }
-        Ok(candidates)
+                        .or(group.first())
+                    else {
+                        continue;
+                    };
+
+                    match defaults
+                        .iter_mut()
+                        .find(|d| std::ptr::eq(d.solution, chosen))
+                    {
+                        Some(existing) => existing.parts = &[1, 2],
+                        None => defaults.push(Selected {
+                            solution: chosen,
+                            parts: only(*part),
+                        }),
+                    }
+                }
+            }
+            defaults
+        };
+        selected.sort_by_key(Selected::key);
+        Ok(selected)
     }
 
     /// Read the day's local input using the same filename and newline rules as the runner.
@@ -1105,7 +1281,7 @@ impl Registry {
 
     pub fn load_inputs(
         &self,
-        selected: &[&Solution],
+        selected: &[Selected<'_>],
         options: &Options,
     ) -> Result<BTreeMap<u8, String>, Error> {
         let mut inputs = BTreeMap::new();
@@ -1140,15 +1316,26 @@ impl Registry {
 
         Ok(selected
             .into_iter()
-            .map(|solution| {
-                let default = defaults.iter().any(|s| std::ptr::eq(*s, solution));
+            .map(|selected| {
+                let default = defaults
+                    .iter()
+                    .find(|s| std::ptr::eq(s.solution, selected.solution))
+                    .map(|s| s.parts);
+                let marker = match default {
+                    None => String::new(),
+                    Some(parts) if !selected.combined() || parts == selected.parts => {
+                        " (selected default)".into()
+                    }
+                    Some(parts) => format!(" (selected default for part {})", parts[0]),
+                };
+                let part = if selected.combined() {
+                    "parts 1+2".into()
+                } else {
+                    format!("part {}", selected.part)
+                };
                 format!(
-                    "{} day {} part {} [{}]{}",
-                    self.year,
-                    solution.day,
-                    solution.part,
-                    solution.name,
-                    if default { " (selected default)" } else { "" }
+                    "{} day {} {part} [{}]{marker}",
+                    self.year, selected.day, selected.name,
                 )
             })
             .collect())
@@ -1187,10 +1374,7 @@ impl Registry {
             ..options.clone()
         };
         let defaults = self.select(&defaults_options, false)?;
-        let mut required = selected.clone();
-        required.extend(defaults.iter().copied());
-        required.sort_by_key(|s| (s.day, s.part, s.name));
-        required.dedup_by_key(|s| (s.day, s.part, s.name));
+        let required = merge_required(&selected, &defaults);
 
         let generators: Vec<_> = self
             .generators
@@ -1246,10 +1430,7 @@ impl Registry {
         if plan.selected.is_empty() {
             plan.selected = plan.defaults.clone();
         }
-        plan.required = plan.selected.clone();
-        plan.required.extend(plan.defaults.iter().copied());
-        plan.required.sort_by_key(|s| (s.day, s.part, s.name));
-        plan.required.dedup_by_key(|s| (s.day, s.part, s.name));
+        plan.required = merge_required(&plan.selected, &plan.defaults);
 
         Ok(plan)
     }
@@ -1259,15 +1440,24 @@ impl Registry {
         let mut days: Vec<_> = plan.required.iter().map(|s| s.day).collect();
         days.sort_unstable();
         days.dedup();
-        let identity =
-            |s: &&Solution| serde_json::json!({"day": s.day, "part": s.part, "name": s.name});
+        // One entry per reported part keeps `part` 1 or 2 for every CLI.
+        let identities = |selected: &[Selected<'_>]| {
+            selected
+                .iter()
+                .flat_map(|s| {
+                    s.parts.iter().map(|part| {
+                        serde_json::json!({"day": s.day, "part": part, "name": s.name, "combined": s.combined()})
+                    })
+                })
+                .collect::<Vec<_>>()
+        };
 
         Ok(serde_json::json!({
             "protocol": 1, "protocols": PROTOCOLS, "runtime_version": RUNTIME_VERSION,
             "capabilities": CAPABILITIES, "year": self.year, "years": [self.year],
             "manifest_dir": self.manifest_dir, "action": options.action.name(),
-            "selection": plan.selected.iter().map(identity).collect::<Vec<_>>(),
-            "defaults": plan.defaults.iter().map(identity).collect::<Vec<_>>(),
+            "selection": identities(&plan.selected),
+            "defaults": identities(&plan.defaults),
             "required_input_days": days,
             "profile_workloads": if matches!(options.action, Action::Profile) { plan.labels() } else { Vec::new() },
         }))

@@ -19,7 +19,7 @@ runtime and re-exports `aoc`, `aoc_generator`, `aoc_lib`, and `aoc_main` from
 
 ```toml
 [dependencies]
-aoc-harness = "0.7.3"
+aoc-harness = "0.8.0"
 ```
 
 ```rust,ignore
@@ -33,6 +33,13 @@ fn part1(lines: &[&str]) -> usize { lines.len() }
 
 aoc_lib! { year = 2025 }
 ```
+
+When part 2 builds on part 1's work, `#[aoc(day1, both)]` registers one solver
+for both parts. It returns `(part1, part2)`, runs once, and reports two answers.
+Its name is taken in both parts, so name it, as in `#[aoc(day1, both, fused)]`,
+to keep separate `part1` and `part2` solvers as variants; `run --solution all`
+then checks their answers against each other. This needs `aoc-harness` 0.8.0
+or later.
 
 The CLI and this runtime are released separately. When a CLI feature needs a
 newer runtime, the CLI names the `aoc-harness` release and the command or

@@ -16,7 +16,7 @@ project's `Cargo.toml`:
 
 ```toml
 [dependencies]
-aoc-harness = "0.7.3"
+aoc-harness = "0.8.0"
 ```
 
 It provides the runtime and re-exports `aoc`, `aoc_generator`, `aoc_lib`, and
@@ -134,6 +134,14 @@ of `--day`. Use `--day all` to select every registered day for `run`, `list`,
 
 Select a part with `--part 1` or `-p 1`, for example
 `cargo aoc-harness run -d 1 -p 2`. Workspace package selection uses `--package`.
+
+A solver registered with `#[aoc(day1, both)]` (`aoc-harness` 0.8.0 or later)
+answers both parts in one call. `run` prints both answers followed by one
+timing, labelled `runner (parts 1+2)`; with `--part`, it prints the selected
+answer, and the timing still covers both parts. `list` shows it as
+`parts 1+2`, and its benchmarks are named like `solver/day1/both/fused`.
+JSON results give it one row per part with `"combined": true`, and only the
+first row carries the call's timings.
 
 `--solution NAME` selects one variant and needs `--day` and `--part`;
 `--solution all` selects every variant. Use `run --solution all` to compare all

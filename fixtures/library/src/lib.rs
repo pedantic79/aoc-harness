@@ -276,7 +276,7 @@ mod tests {
 
         aoc_harness::share_input(&selected, &inputs, |s, shared, last| {
             let invocation = (s.run)(shared, last).unwrap();
-            results.push((invocation.answer.to_string(), invocation.shared));
+            results.push((invocation.answers[0].to_string(), invocation.shared));
             true
         });
 
@@ -296,7 +296,7 @@ mod tests {
 
         aoc_harness::share_input(&selected, &inputs, |s, shared, last| {
             let invocation = (s.run)(shared, last).unwrap();
-            results.push((invocation.answer.to_string(), invocation.shared));
+            results.push((invocation.answers[0].to_string(), invocation.shared));
             true
         });
 
@@ -316,7 +316,7 @@ mod tests {
 
         aoc_harness::share_input(&selected, &inputs, |s, shared, last| {
             let invocation = (s.run)(shared, last).unwrap();
-            results.push((invocation.answer.to_string(), invocation.shared));
+            results.push((invocation.answers[0].to_string(), invocation.shared));
             true
         });
         results
@@ -530,7 +530,7 @@ mod tests {
             .select(&options, true)
             .unwrap()
             .into_iter()
-            .map(|s| (s.part, s.name, s.run_alone("").unwrap().answer.to_string()))
+            .map(|s| (s.part, s.name, s.run_alone("").unwrap().answers[0].to_string()))
             .collect();
 
         let expected = [
@@ -561,7 +561,7 @@ mod tests {
             .select(&options, true)
             .unwrap()
             .into_iter()
-            .map(|s| (s.part, s.name, s.run_alone("").unwrap().answer.to_string()))
+            .map(|s| (s.part, s.name, s.run_alone("").unwrap().answers[0].to_string()))
             .collect();
 
         let expected = [
@@ -589,7 +589,7 @@ mod tests {
             .select(&options, true)
             .unwrap()
             .into_iter()
-            .map(|s| (s.part, s.name, s.run_alone("").unwrap().answer.to_string()))
+            .map(|s| (s.part, s.name, s.run_alone("").unwrap().answers[0].to_string()))
             .collect();
 
         let expected = [
@@ -605,6 +605,98 @@ mod tests {
             .map(|(part, name, source)| (part, name, source.to_owned()))
             .collect();
         assert_eq!(chosen, expected);
+    }
+
+    mod combined_parts {
+        use super::*;
+
+        #[aoc_generator(day16)]
+        fn day(_: &str) -> Source {
+            Source("day")
+        }
+
+        // Applies to the separate part 1 solver, never to `both`.
+        #[aoc_generator(day16, part1)]
+        fn part(_: &str) -> Source {
+            Source("part")
+        }
+
+        #[aoc(day16, part1, simple)]
+        fn part1(source: &Source) -> &'static str {
+            source.0
+        }
+
+        #[aoc(day16, part2, simple)]
+        fn part2(source: &Source) -> &'static str {
+            source.0
+        }
+
+        #[aoc(day16, both, fused, default)]
+        fn fused(source: &Source) -> Option<(&'static str, usize)> {
+            Some((source.0, 2))
+        }
+
+        #[aoc(day15, part1)]
+        fn first(raw: &str) -> usize {
+            raw.len()
+        }
+
+        #[aoc(day15, both, fused)]
+        fn first_and_second(raw: &str) -> (usize, String) {
+            (raw.len(), raw.to_uppercase())
+        }
+    }
+
+    /// The selected (part list, name) pairs of one day.
+    fn selection(day: u8, part: Option<u8>, variants: bool) -> Vec<(Vec<u8>, &'static str)> {
+        let options = aoc_harness::Options {
+            day: vec![day.into()],
+            part,
+            ..Default::default()
+        };
+
+        __aoc_registry()
+            .select(&options, variants)
+            .unwrap()
+            .into_iter()
+            .map(|s| (s.parts.to_vec(), s.name))
+            .collect()
+    }
+
+    #[test]
+    fn both_solvers_compete_for_each_part() {
+        let fused_default = selection(16, None, false);
+        let partly_default = selection(15, None, false);
+        let part2_variants = selection(16, Some(2), true);
+        let all_variants = selection(16, None, true);
+
+        assert_eq!(fused_default, [(vec![1, 2], "fused")]);
+        assert_eq!(partly_default, [(vec![1], "default"), (vec![2], "fused")]);
+        assert_eq!(part2_variants, [(vec![2], "fused"), (vec![2], "simple")]);
+        assert_eq!(
+            all_variants,
+            [(vec![1, 2], "fused"), (vec![1], "simple"), (vec![2], "simple")]
+        );
+    }
+
+    #[test]
+    fn both_solvers_return_two_answers_from_part_independent_generators() {
+        let options = aoc_harness::Options {
+            day: vec![16.into()],
+            solution: Some(aoc_harness::Selector::All),
+            ..Default::default()
+        };
+        let selected = __aoc_registry().select(&options, true).unwrap();
+
+        let answers: Vec<Vec<String>> = selected
+            .iter()
+            .map(|s| {
+                let invocation = s.run_alone("").unwrap();
+                invocation.answers.iter().map(ToString::to_string).collect()
+            })
+            .collect();
+
+        assert_eq!(answers, [vec!["day", "2"], vec!["part"], vec!["day"]]);
     }
 
     #[test]
@@ -626,7 +718,7 @@ mod tests {
         let result = selected[0].run_alone("one\ntwo").unwrap();
         let error = selected[0].run_alone("bad").err().unwrap();
 
-        assert_eq!(result.answer.to_string(), "2");
+        assert_eq!(result.answers[0].to_string(), "2");
         assert!(error.to_string().contains("generator: bad input"));
     }
 
@@ -649,8 +741,8 @@ mod tests {
         let elapsed = start.elapsed();
         let generation: Duration = results.iter().map(|r| r.generator).sum();
 
-        assert_eq!(results[0].answer.to_string(), "5");
-        assert_eq!(results[1].answer.to_string(), "0");
+        assert_eq!(results[0].answers[0].to_string(), "5");
+        assert_eq!(results[1].answers[0].to_string(), "0");
         assert_eq!(GENERATIONS.load(Ordering::SeqCst), 2);
         assert_eq!(CLEANUPS.load(Ordering::SeqCst), 2);
         assert!(generation >= Duration::from_millis(4));

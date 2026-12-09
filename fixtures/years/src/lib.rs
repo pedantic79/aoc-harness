@@ -40,7 +40,7 @@ mod tests {
         };
         let selected = registry.select(&options, false).unwrap();
 
-        selected[0].run_alone(raw).unwrap().answer.to_string()
+        selected[0].run_alone(raw).unwrap().answers[0].to_string()
     }
 
     #[test]

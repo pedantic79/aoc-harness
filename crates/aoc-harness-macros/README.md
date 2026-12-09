@@ -17,7 +17,7 @@ macros:
 
 ```toml
 [dependencies]
-aoc-harness = "0.7.3"
+aoc-harness = "0.8.0"
 ```
 
 Import the macros through `aoc_harness` in your solution code:
@@ -39,6 +39,14 @@ the Rust function. The solver then uses `(day1, part, alpha)` or
 also registered under the solver's own name. Stacking several
 `#[aoc_generator]` attributes on one function also shares it. Both need
 `aoc-harness-macros` 0.3.3 or later.
+
+Since `aoc-harness-macros` 0.5.0 (with `aoc-harness` 0.8.0),
+`#[aoc(day1, both)]` registers one solver for both parts. It returns
+`(part1, part2)`, after unwrapping one outer `Result` or `Option`, and each
+answer implements `Display + 'static`. Its name is taken in part 1 and part 2,
+so it can't share a name with a separate solver of either part, and it uses
+only `(day1, _, name)` and `(day1)` generators. `#[aoc_generator]` doesn't
+accept `both`; `(day1)` already serves both parts.
 
 Registration discovery scans direct attributes in the selected library or binary
 module tree. Since `aoc-harness-macros` 0.4.3, the generated wiring is hidden

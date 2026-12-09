@@ -138,7 +138,7 @@ mod tests {
         for solution in selected {
             let result = solution.run_alone("alpha\nbeta").unwrap();
 
-            assert!(["1", "2"].contains(&result.answer.to_string().as_str()));
+            assert!(["1", "2"].contains(&result.answers[0].to_string().as_str()));
             solution.execute_alone("alpha\nbeta").unwrap();
         }
         for (day, raw, answer) in [(2, "none", "99"), (3, "abc", "3"), (4, "abcd", "4")] {
@@ -153,7 +153,7 @@ mod tests {
                 .unwrap();
             let result = selected[0].run_alone(raw).unwrap();
 
-            assert_eq!(result.answer.to_string(), answer);
+            assert_eq!(result.answers[0].to_string(), answer);
         }
     }
 

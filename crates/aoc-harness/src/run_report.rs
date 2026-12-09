@@ -1,4 +1,4 @@
-use crate::{share_input, Error, Invocation, Options, Registry, RunFormat, Solution};
+use crate::{share_input, Error, Invocation, Options, Registry, RunFormat, Selected, Solution};
 use serde_json::{json, Value};
 use std::{
     collections::BTreeMap,
@@ -8,8 +8,12 @@ use std::{
     time::{Duration, Instant},
 };
 
+/// One reported answer. A solution reporting several parts completes one row
+/// per part; the first row carries the invocation's timings and the others
+/// record zero, so rows add up to the totals.
 struct Completed<'a> {
     solution: &'a Solution,
+    part: u8,
     answer: String,
     generator: Duration,
     solver: Duration,
@@ -20,7 +24,7 @@ fn disagreements(results: &[Completed<'_>]) -> Vec<Value> {
     let mut groups = BTreeMap::<_, Vec<_>>::new();
     for result in results {
         groups
-            .entry((result.solution.day, result.solution.part))
+            .entry((result.solution.day, result.part))
             .or_default()
             .push(result);
     }
@@ -96,7 +100,7 @@ impl Registry {
     fn run_year(
         &self,
         options: &Options,
-        selected: &[&Solution],
+        selected: &[Selected<'_>],
         inputs: &BTreeMap<u8, String>,
     ) -> YearRun {
         let human = options.format == RunFormat::Human;
@@ -120,23 +124,34 @@ impl Registry {
                 Ok(invocation) => {
                     let pause = Instant::now();
                     let Invocation {
-                        answer,
+                        answers,
                         generator: generated,
                         solver: solved,
                         shared,
                     } = invocation;
-                    let result = Completed {
-                        solution,
-                        answer: answer.to_string(),
-                        generator: generated,
-                        solver: solved,
-                        shared,
-                    };
-                    drop(answer);
-                    if human {
-                        print_result(&result);
+
+                    let first = results.len();
+                    for (index, &part) in solution.parts.iter().enumerate() {
+                        let answer = if solution.combined() {
+                            &answers[usize::from(part) - 1]
+                        } else {
+                            &answers[0]
+                        };
+                        let timed = index == 0;
+                        results.push(Completed {
+                            solution: solution.solution,
+                            part,
+                            answer: answer.to_string(),
+                            generator: if timed { generated } else { Duration::ZERO },
+                            solver: if timed { solved } else { Duration::ZERO },
+                            shared,
+                        });
                     }
-                    results.push(result);
+                    drop(answers);
+
+                    if human {
+                        print_invocation(&results[first..]);
+                    }
                     reporting += pause.elapsed();
 
                     generator += generated;
@@ -172,13 +187,14 @@ impl Registry {
         let report = json!({
             "year": self.year, "outcome": outcome,
             "results": results.iter().map(|r| json!({
-                "day": r.solution.day, "part": r.solution.part, "variant": r.solution.name,
-                "answer": r.answer, "generator_ns": r.generator.as_nanos(), "generator_shared": r.shared,
+                "day": r.solution.day, "part": r.part, "variant": r.solution.name,
+                "combined": r.solution.combined(), "answer": r.answer, "generator_ns": r.generator.as_nanos(), "generator_shared": r.shared,
                 "solver_ns": r.solver.as_nanos(),
             })).collect::<Vec<_>>(),
             "totals": { "generator_ns": generator.as_nanos(), "solver_ns": solver.as_nanos(), "total_ns": elapsed.as_nanos() },
             "failure": failure.as_ref().map(|(s, e)| json!({
-                "day": s.day, "part": s.part, "variant": s.name, "phase": e.phase, "message": e.to_string(),
+                "day": s.day, "part": s.parts[0], "variant": s.name, "combined": s.combined(),
+                "phase": e.phase, "message": e.to_string(),
             })),
             "disagreements": disagreements,
         });
@@ -222,22 +238,36 @@ impl Registry {
     }
 }
 
-fn print_result(result: &Completed<'_>) {
-    let solution = result.solution;
+/// Prints one invocation's answers, then its timings. A solution that answers
+/// both parts is timed once, even when it reports only one of them.
+fn print_invocation(rows: &[Completed<'_>]) {
+    let first = &rows[0];
+    let solution = first.solution;
     let variant = if solution.named {
         format!(" - {}", solution.name)
     } else {
         String::new()
     };
-    let generator = if result.shared {
+    let generator = if first.shared {
         "shared".to_owned()
     } else {
-        format!("{:?}", result.generator)
+        format!("{:?}", first.generator)
+    };
+    let runner = if solution.combined() {
+        "runner (parts 1+2)"
+    } else {
+        "runner"
     };
 
+    for row in rows {
+        println!(
+            "Day {} - Part {}{variant}: {}",
+            solution.day, row.part, row.answer
+        );
+    }
     println!(
-        "Day {} - Part {}{}: {}\n\tgenerator: {generator},\n\trunner: {:?}\n",
-        solution.day, solution.part, variant, result.answer, result.solver
+        "\tgenerator: {generator},\n\t{runner}: {:?}\n",
+        first.solver
     );
 }
 

@@ -12,6 +12,7 @@ entry points, so you can focus on the puzzles.
 - Download puzzle inputs and generate day modules.
 - Run solutions with separate generator, solver, and full-run timings, or JSON reports.
 - Check agreement between every variant of a puzzle part.
+- Solve both parts in one call when part 2 builds on part 1's work.
 - Compare named implementations with automatic Criterion benchmarks and saved baselines.
 - Borrow, mutate, or consume parsed input without requiring `Clone` or `'static`.
 - Generate each day's input once and share it between parts that use the same generator.
@@ -46,7 +47,7 @@ macros through `aoc_harness` in your solution code.
 
 ```toml
 [dependencies]
-aoc-harness = "0.7.3"
+aoc-harness = "0.8.0"
 ```
 
 Replace `src/lib.rs` with your day modules and event year:
@@ -146,6 +147,48 @@ Normal runs use an explicit `default` implementation, otherwise the unnamed
 implementation, otherwise the only registered implementation. For example,
 `#[aoc(day1, part2, sorted, default)]` makes the sorted variant the default.
 Benchmarks include all variants in scope.
+
+### Solving both parts at once
+
+When part 2 continues from part 1's work, register one solver for both parts
+with `both` and return the two answers as a tuple:
+
+```rust
+#[aoc(day1, both)]
+fn solve(numbers: &Numbers) -> (u64, usize) {
+    let total: u64 = numbers.0.iter().sum();
+    let large = numbers.0.iter().filter(|&&n| n * 2 > total).count();
+
+    (total, large)
+}
+```
+
+A `both` solver takes the same arguments and options as any solver, except
+`output = "value"`, and one outer `Result` or `Option` around the tuple is
+unwrapped. Each answer implements `Display + 'static`. Tests call it directly: `let (part1, part2) = solve(&input);`.
+It needs `aoc-harness` 0.8.0 or later.
+
+A `both` solver is an implementation of part 1 and of part 2, so its name is
+taken in both parts: an unnamed `both` solver can't sit beside an unnamed
+`part1` or `part2` solver. Name one of them, as in `#[aoc(day1, both, fused)]`,
+to keep separate implementations as variants. Default selection considers it
+for each part. When it is the default for both parts, `run` calls it once:
+
+```text
+Day 1 - Part 1: 7
+Day 1 - Part 2: 4
+        generator: 8µs,
+        runner (parts 1+2): 300ns
+```
+
+When a separate solver is the default for one part, the `both` solver runs for
+the other part and its extra answer is discarded. `--part 2` reports only part
+2, but the timing still covers both parts' work, as `runner (parts 1+2)` says.
+`--solution all` checks a `both` variant's answers against every other variant
+of each part. `list` shows it as `parts 1+2`, and marks it
+`(selected default for part 2)` when it is the default for one part only. Its benchmark labels use `both` in place of the part, as in
+`solver/day1/both/fused`. A `both` solver uses only generators that serve
+every part: `(day1, _, fused)`, then `(day1)`.
 
 ## Downloading inputs
 
@@ -284,18 +327,22 @@ that time is left out of the full-run total. JSON preserves answers as strings, 
 negative, and multiline answers. The object has an overall `outcome` and a
 `years` array with one report per event year: one entry, or one per year with
 `--year all`. Each report has its `year`, `outcome`, `results`, `totals`,
-`failure`, and `disagreements`. Results are ordered by day, part, and variant.
+`failure`, and `disagreements`. Results are ordered by day, part, and variant;
+a `both` solver's rows sit at its first reported part.
 Runtimes before `aoc-harness` 0.6.0 write a single report without the `years`
 wrapper.
 
 The report has `year`, `outcome` (`success`, `disagreement`, or `failed`),
 `results`, `totals`, `failure`, and `disagreements`. Each result contains `day`,
-`part`, `variant` (`default` for unnamed implementations), `answer`,
+`part`, `variant` (`default` for unnamed implementations), `combined`, `answer`,
 `generator_ns`, `generator_shared`, and `solver_ns`. `generator_shared` is `true`
 when the solver used input generated for an earlier solver; its `generator_ns`
-is then 0. Totals contain `generator_ns`, `solver_ns`, and
+is then 0. `combined` is `true` for the rows of a `both` solver, which reports
+one row per part: the first carries the call's timings and the second reports
+0, so rows add up to the totals. Totals contain `generator_ns`, `solver_ns`, and
 `total_ns`, all integer nanoseconds. On a generator or solver failure, `failure`
-identifies the day, part, variant, phase, and message; otherwise it is `null`.
+identifies the day, part, variant, `combined`, phase, and message; otherwise
+it is `null`. A failed `both` solver reports its first selected part.
 A panic is reported the same way with a `null` phase.
 Each disagreement identifies its day, part, and variants with their answers.
 JSON and human reports use the same exit status.
@@ -661,7 +708,8 @@ the default year. Add `--year 2019` to run Day 6 of 2019 instead.
 ### Generator overrides
 
 Generators can apply to a whole day, one part, a named implementation of one
-part, or a named implementation of either part. The most specific registration
+part, or a named implementation of either part. A `both` solver uses only
+whole-day generators and named generators for either part. The most specific registration
 wins. Each line below is a separate registration. For a solver
 registered as `#[aoc(day1, part2, sorted)]`, the harness tries them in this
 order:

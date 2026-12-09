@@ -1,7 +1,7 @@
 //! Generated input shared by the solutions of one day that select the same
 //! generator.
 
-use crate::{Error, Solution};
+use crate::{Error, Selected};
 use std::{any::TypeId, collections::BTreeMap, marker::PhantomData};
 
 /// The identity of a generator function: the `TypeId` of its function item.
@@ -122,9 +122,9 @@ impl<'a> Shared<'a> {
 /// dropped before this returns.
 #[doc(hidden)]
 pub fn share_input<'s, 'i>(
-    solutions: &[&'s Solution],
+    solutions: &[Selected<'s>],
     inputs: &'i BTreeMap<u8, String>,
-    mut each: impl FnMut(&'s Solution, &mut Shared<'i>, bool) -> bool,
+    mut each: impl FnMut(Selected<'s>, &mut Shared<'i>, bool) -> bool,
 ) {
     let mut shared: Option<(u8, Shared<'i>)> = None;
 
@@ -144,7 +144,7 @@ pub fn share_input<'s, 'i>(
             .take_while(|s| s.day == solution.day)
             .any(|s| (s.input)() == key);
 
-        if !each(solution, current, last) {
+        if !each(*solution, current, last) {
             break;
         }
     }

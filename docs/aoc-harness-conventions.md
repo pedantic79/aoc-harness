@@ -143,6 +143,34 @@ part, then registration name (`default` for unnamed ones).
   consistency, not correctness: confirm answers with tests.
 - `--solution NAME` needs `--day` and `--part`.
 
+## Both parts in one solver
+
+Needs `aoc-harness` 0.8.0 or later.
+
+- `#[aoc(dayN, both)]` registers a solver that answers both parts. Use it when
+  part 2 continues from part 1's work; keep separate `part1` and `part2`
+  solvers when the parts are independent.
+- It returns `(part1, part2)`, after unwrapping one outer `Result` or
+  `Option`. Each answer implements `Display + 'static`. `output = "value"` is
+  rejected. Tests destructure the call: `let (p1, p2) = solve(&parse(EXAMPLE));`.
+- Its name, including the unnamed default, is taken in part 1 and part 2. An
+  unnamed `both` solver beside an unnamed `part1` or `part2` solver fails to
+  compile. To keep separate solvers as variants, name one side, as in
+  `#[aoc(day5, both, fused)]`.
+- Default selection considers it for each part. When it is the default for
+  both, `run` calls it once and prints two answers, then one timing labelled
+  `runner (parts 1+2)`. When a separate solver is the default for one part, it
+  runs for the other part and its extra answer is discarded.
+- `--part N` and `--solution all` include it; it reports only the selected
+  parts, but its timing always covers both parts' work. `--solution all`
+  compares its answers with every other variant of each part.
+- It uses only generators that serve every part: `(dayN, _, name)`, then
+  `(dayN)`. Part-specific generators never apply, and
+  `#[aoc_generator(dayN, both)]` is rejected.
+- `list` shows `parts 1+2`, with `(selected default for part N)` when it is the
+  default for one part only. Benchmark labels use `both` in place of the part:
+  `solver/dayN/both/NAME`.
+
 ## Inputs
 
 - Inputs live at `input/{year}/day{day}.txt` beside the solution package's
@@ -203,9 +231,13 @@ part, then registration name (`default` for unnamed ones).
 - `run --format json` prints only the report on stdout; build output and
   anything solutions print go to stderr. The object has an overall `outcome`
   and a `years` array of per-year reports, each with ordered `results`.
-  Answers are strings. Each result carries `generator_ns`,
+  Answers are strings. Each result carries `combined`, `generator_ns`,
   `generator_shared`, and `solver_ns`; `failure` and `disagreements` describe
   a failed or disagreeing run. The exit status matches the human report's.
+- A `both` solver has one JSON row per reported part, each with
+  `"combined": true`. The first row carries the call's timings and the others
+  report 0, so rows add up to the totals. A failed `both` solver's `failure`
+  names its first selected part, and messages say `parts 1+2`.
 
 ## Benchmarks
 

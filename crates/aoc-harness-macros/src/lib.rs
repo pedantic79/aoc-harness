@@ -6,9 +6,15 @@ use quote::{format_ident, quote};
 use std::path::{Path, PathBuf};
 use syn::{punctuated::Punctuated, FnArg, Item, ItemFn, Meta, ReturnType, Token, Type};
 
+/// The part of a `#[aoc(dayN, both)]` solver, which answers both parts with
+/// one call. Matches the runtime's `BOTH`.
+const BOTH: u8 = 0;
+
 #[derive(Clone)]
 struct Registration {
     day: u8,
+    /// 1 or 2, [`BOTH`] for a solver answering both parts, or `None` for a
+    /// generator serving every part.
     part: Option<u8>,
     name: Option<String>,
     /// The generator name a solver selects with `generator = name`, in place of its own name.
@@ -61,7 +67,7 @@ impl Registration {
                     let message = if generator {
                         "`_` stands for any part and must follow the day"
                     } else {
-                        "solutions need part1 or part2; `_` is only for #[aoc_generator]"
+                        "solutions need part1, part2, or both; `_` is only for #[aoc_generator]"
                     };
                     return Err(syn::Error::new_spanned(token, message));
                 }
@@ -82,6 +88,14 @@ impl Registration {
                             .ok_or_else(|| {
                                 syn::Error::new_spanned(path, "expected day1 through day25")
                             })?;
+                    } else if index == 1 && value == "both" {
+                        if generator {
+                            return Err(syn::Error::new_spanned(
+                                path,
+                                "`both` is only for #[aoc]; write (dayN) for a generator that serves both parts",
+                            ));
+                        }
+                        reg.part = Some(BOTH);
                     } else if index == 1 && value.starts_with("part") {
                         reg.part = Some(
                             value
@@ -157,7 +171,13 @@ impl Registration {
         if reg.day == 0 || (!generator && reg.part.is_none()) || (generator && reg.default) {
             return Err(syn::Error::new(
                 proc_macro2::Span::call_site(),
-                "expected day, part (for solvers), optional name, optional default",
+                "expected day, part1, part2, or both (for solvers), optional name, optional default",
+            ));
+        }
+        if reg.combined() && reg.value_output {
+            return Err(syn::Error::new(
+                proc_macro2::Span::call_site(),
+                "output = \"value\" does not apply to `both`; return a (part1, part2) tuple",
             ));
         }
         if let (Some(token), None) = (any_part, &reg.name) {
@@ -168,6 +188,15 @@ impl Registration {
         }
 
         Ok(reg)
+    }
+
+    fn combined(&self) -> bool {
+        self.part == Some(BOTH)
+    }
+
+    /// Whether two solver registrations answer a common part.
+    fn overlaps(&self, other: &Self) -> bool {
+        self.part == other.part || self.combined() || other.combined()
     }
 
     fn alias(&self, function: &syn::Ident) -> syn::Ident {
@@ -184,6 +213,7 @@ impl Registration {
     fn label(&self) -> String {
         let name = self.name.as_deref().unwrap_or("default");
         match self.part {
+            Some(BOTH) => format!("day{}/both/{name}", self.day),
             Some(part) => format!("day{}/part{part}/{name}", self.day),
             None => format!("day{}/{name}", self.day),
         }
@@ -561,7 +591,7 @@ pub fn aoc_generator(args: TokenStream, item: TokenStream) -> TokenStream {
     result.unwrap_or_else(syn::Error::into_compile_error).into()
 }
 
-/// Registers a solver for one day and part.
+/// Registers a solver for one day and part, or for both parts at once.
 ///
 /// ```rust,ignore
 /// use aoc_harness::aoc;
@@ -576,6 +606,13 @@ pub fn aoc_generator(args: TokenStream, item: TokenStream) -> TokenStream {
 ///     numbers.sort_unstable();
 ///     numbers.last().copied().unwrap_or(0)
 /// }
+///
+/// // Part 2 continues from part 1's work: solve both in one call.
+/// #[aoc(day2, both)]
+/// fn solve(numbers: &[u64]) -> (u64, usize) {
+///     let total = numbers.iter().sum();
+///     (total, numbers.iter().filter(|&&n| n * 2 > total).count())
+/// }
 /// ```
 ///
 /// # Arguments
@@ -585,7 +622,7 @@ pub fn aoc_generator(args: TokenStream, item: TokenStream) -> TokenStream {
 /// | Argument | Meaning |
 /// | --- | --- |
 /// | `day1` … `day25` | The puzzle day. Required, first. |
-/// | `part1`, `part2` | The puzzle part. Required, second. |
+/// | `part1`, `part2`, `both` | The puzzle part, or `both` for a solver that answers both. Required, second. |
 /// | `name` | Names an alternative implementation, such as `sorted`. |
 /// | `default` | Makes this implementation the one normal runs use. |
 /// | `generator = name` | Uses the generator registered as `name` instead of this solver's own name. |
@@ -595,6 +632,15 @@ pub fn aoc_generator(args: TokenStream, item: TokenStream) -> TokenStream {
 ///
 /// Normal runs use the `default` implementation, otherwise the unnamed one,
 /// otherwise the only one registered for the day and part.
+///
+/// # Both parts
+///
+/// A `both` solver counts as an implementation of part 1 and of part 2. Its
+/// name, including the unnamed default, is taken in both parts, so it cannot
+/// share a name with a separate solver of either part. Default selection
+/// considers it for each part; when it is the default for both, runs call it
+/// once and report two answers. It uses only generators that serve every
+/// part: `(day, _, name)`, then `(day)`.
 ///
 /// # Input
 ///
@@ -619,7 +665,9 @@ pub fn aoc_generator(args: TokenStream, item: TokenStream) -> TokenStream {
 /// The answer must implement `Display + 'static`. A return type whose last
 /// path segment is `Result` (with `E: std::error::Error`) or `Option` is
 /// unwrapped; an `Err` or `None` stops the run with an error naming the day,
-/// part, and variant.
+/// part, and variant. A `both` solver returns `(part1, part2)` after that
+/// unwrapping; each answer implements `Display + 'static`, and
+/// `output = "value"` does not apply.
 ///
 /// The function must be safe, synchronous, and free of type or const
 /// parameters. It stays an ordinary Rust function you can call from tests.
@@ -685,6 +733,19 @@ pub fn aoc(args: TokenStream, item: TokenStream) -> TokenStream {
         let label = reg.label();
         let solver_label = format!("solver/{label}");
         let end_label = format!("end-to-end/{label}");
+        // A `both` solver's tuple splits into its two answers, with any type
+        // error reported at the return type.
+        let answers = if reg.combined() {
+            let span = match &function.sig.output {
+                ReturnType::Type(_, ty) => syn::spanned::Spanned::span(ty),
+                ReturnType::Default => proc_macro2::Span::call_site(),
+            };
+            quote::quote_spanned!(span=> crate::__aoc_runtime::Both::answers(answer))
+        } else {
+            quote!(::std::vec![
+                ::std::boxed::Box::new(answer) as ::std::boxed::Box<dyn ::std::fmt::Display>
+            ])
+        };
         let prepare = quote!(<#selected::Generator>::parse(::std::hint::black_box(raw)));
         let prepare_bench = quote!(#prepare #panic);
         let solve_bench = checked(call, fallible, &reg, "solver", panic.clone());
@@ -732,7 +793,7 @@ pub fn aoc(args: TokenStream, item: TokenStream) -> TokenStream {
                     let answer = #timed_solve;
                     let solver = start.elapsed();
 
-                    ::std::result::Result::Ok(crate::__aoc_runtime::Invocation { answer: ::std::boxed::Box::new(answer), generator, solver, shared: __aoc_shared })
+                    ::std::result::Result::Ok(crate::__aoc_runtime::Invocation { answers: #answers, generator, solver, shared: __aoc_shared })
                 }
 
                 #[doc(hidden)]
@@ -1550,15 +1611,28 @@ fn expand_entry(input: TokenStream, executable: bool) -> TokenStream {
         let mut diagnostics = Vec::new();
         for (index, a) in found.iter().enumerate() {
             for (other, b) in found.iter().enumerate().skip(index + 1) {
+                let parts = if a.generator {
+                    a.reg.part == b.reg.part
+                } else {
+                    a.reg.overlaps(&b.reg)
+                };
                 if years[index] == years[other]
                     && a.generator == b.generator
                     && a.reg.day == b.reg.day
-                    && a.reg.part == b.reg.part
+                    && parts
                     && a.reg.name == b.reg.name
                 {
                     let conditions = a.cfg.iter().chain(&b.cfg);
                     let kind = if a.generator { "generator" } else { "solution" };
-                    let message = format!("duplicate {kind} identity: {}", label(index));
+                    let message = if a.reg.part == b.reg.part {
+                        format!("duplicate {kind} identity: {}", label(index))
+                    } else {
+                        format!(
+                            "duplicate solution identity: {} and {} share a part and a name; `both` uses its name in part 1 and part 2, so name or remove one",
+                            label(index),
+                            label(other)
+                        )
+                    };
                     diagnostics.push(quote! {
                         #[cfg(all(#(#conditions),*))]
                         #hide

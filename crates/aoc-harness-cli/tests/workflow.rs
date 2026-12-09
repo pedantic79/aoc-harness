@@ -1354,7 +1354,14 @@ fn adapter_diagnostics_and_measurement_only_none() {
         ("#[aoc_generator(day1)] fn parse(raw: &str) -> String { raw.into() }\n#[aoc(day1, part1, input=\"borrow\")] fn solve(raw: String) -> usize { raw.len() }", "requires a reference argument"),
         ("struct Owner; struct View;\n#[aoc_generator(day1)] fn parse(_: &str) -> Owner { Owner }\n#[aoc(day1, part1, input=\"borrow\")] fn solve(_: &View) -> usize { 0 }", "Borrow<View>"),
         ("#[aoc(day1, part1)] fn solve(_: &str) -> Result<Option<usize>, std::io::Error> { Ok(Some(1)) }", "Display"),
-        ("#[aoc(day1, _, fast)] fn solve(raw: &str) -> usize { raw.len() }", "solutions need part1 or part2"),
+        ("#[aoc(day1, _, fast)] fn solve(raw: &str) -> usize { raw.len() }", "solutions need part1, part2, or both"),
+        ("#[aoc(day1, both)] fn solve(raw: &str) -> usize { raw.len() }", "a `both` solver must return a 2-tuple of answers"),
+        ("#[aoc(day1, both)] fn solve(raw: &str) -> (usize, Vec<u8>) { (raw.len(), Vec::new()) }", "Display"),
+        ("#[aoc(day1, both, output = \"value\")] fn solve(raw: &str) -> (usize, usize) { (1, 2) }", "does not apply to `both`"),
+        ("#[aoc_generator(day1, both)] fn parse(raw: &str) -> usize { raw.len() }\n#[aoc(day1, both)] fn solve(n: &usize) -> (usize, usize) { (*n, *n) }", "`both` is only for #[aoc]"),
+        ("#[aoc(day1, part2)] fn part2(raw: &str) -> usize { raw.len() }\n#[aoc(day1, both)] fn solve(raw: &str) -> (usize, usize) { (1, 2) }", "day1/part2/default and day1/both/default share a part and a name"),
+        ("#[aoc(day1, part1, fast)] fn part1(raw: &str) -> usize { raw.len() }\n#[aoc(day1, both, fused)] fn solve(raw: &str) -> (usize, usize) { (1, 2) }", "several named solutions"),
+        ("#[aoc_generator(day1, part1)] fn parse(raw: &str) -> usize { raw.len() }\n#[aoc(day1, both)] fn solve(n: &usize) -> (usize, usize) { (*n, *n) }", "no generator registered for day1/both/default"),
         ("#[aoc_generator(day1, _)] fn parse(raw: &str) -> usize { raw.len() }\n#[aoc(day1, part1)] fn solve(n: &usize) -> usize { *n }", "`_` must be followed by a name"),
         ("#[aoc_generator(day1, fast)] fn parse(raw: &str) -> usize { raw.len() }\n#[aoc(day1, part1, fast)] fn solve(n: &usize) -> usize { *n }", "unexpected registration argument"),
         ("#[aoc_generator(day1, _, fast)] fn a(raw: &str) -> usize { raw.len() }\n#[aoc_generator(day1, _, fast)] fn b(raw: &str) -> usize { raw.len() }\n#[aoc(day1, part1, fast)] fn solve(n: &usize) -> usize { *n }", "duplicate generator identity"),
@@ -2251,6 +2258,197 @@ aoc_harness::aoc_lib! { year = 2025 }
     assert!(answer < started, "{stdout}");
     assert!(stdout.contains("Partial run"));
     assert!(diagnostics.contains("panicked: not yet implemented"));
+}
+
+#[test]
+fn both_solvers_run_once_and_report_each_part() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .unwrap()
+        .parent()
+        .unwrap();
+    let target = root.join("target");
+    fs::create_dir_all(&target).unwrap();
+    let temp = tempfile::Builder::new()
+        .prefix("both parts ")
+        .tempdir_in(&target)
+        .unwrap();
+    let consumer = temp.path().join("consumer");
+    copy_fixture(
+        &root.join("fixtures/library"),
+        &consumer,
+        &root.join("crates/aoc-harness"),
+    );
+    let cli = env!("CARGO_BIN_EXE_cargo-aoc-harness");
+    let run = |args: &[&str]| {
+        let mut args = args.to_vec();
+        args.extend(["--profile", "dev", "--offline"]);
+        invoke(cli, &consumer, &args, &target, temp.path())
+    };
+    let report = |output: &Output| -> serde_json::Value {
+        let value: serde_json::Value =
+            serde_json::from_slice(&output.stdout).unwrap_or_else(|e| panic!("{e}: {output:?}"));
+        value["years"][0].clone()
+    };
+    // Inputs: day 1 is "1 2 3", day 2 "hello", day 3 "alpha\nbeta".
+    fs::write(
+        consumer.join("src/lib.rs"),
+        r#"
+use aoc_harness::aoc;
+
+#[aoc(day1, both)]
+fn solve(raw: &str) -> (usize, String) { (raw.len(), raw.replace(' ', "+")) }
+
+#[aoc(day2, part1, simple)]
+fn part1(raw: &str) -> usize { raw.len() }
+#[aoc(day2, part2, simple)]
+fn part2(raw: &str) -> String { raw.to_uppercase() }
+#[aoc(day2, both, fused, default)]
+fn fused(raw: &str) -> (usize, String) { (raw.len(), raw.to_owned()) }
+
+#[aoc(day3, part1)]
+fn first(raw: &str) -> usize { raw.lines().count() }
+#[aoc(day3, both, fused)]
+fn lines_and_bytes(raw: &str) -> (usize, usize) { (raw.lines().count(), raw.len()) }
+
+aoc_harness::aoc_lib! { year = 2025 }
+"#,
+    )
+    .unwrap();
+
+    let output = success(run(&["run", "-d", "1"]));
+
+    assert!(
+        output.contains("Day 1 - Part 1: 5\nDay 1 - Part 2: 1+2+3\n\tgenerator: "),
+        "{output}"
+    );
+    assert!(output.contains("\n\trunner (parts 1+2): "), "{output}");
+    assert!(
+        output.contains("Full run (2025 day 1, 1 selected)"),
+        "{output}"
+    );
+
+    // The part 1 default is the separate solver, so `fused` reports part 2 only.
+    let output = success(run(&["run", "-d", "3"]));
+
+    assert!(
+        output.contains("Day 3 - Part 1: 2\n\tgenerator: "),
+        "{output}"
+    );
+    assert!(
+        output.contains("Day 3 - Part 2 - fused: 10\n\tgenerator: 0ns,\n\trunner (parts 1+2): "),
+        "{output}"
+    );
+    assert!(!output.contains("Day 3 - Part 1 - fused"), "{output}");
+
+    let output = success(run(&["run", "-d", "2", "-p", "2"]));
+
+    assert!(
+        output.contains("Day 2 - Part 2 - fused: hello\n"),
+        "{output}"
+    );
+    assert!(output.contains("runner (parts 1+2)"), "{output}");
+    assert!(!output.contains("Part 1"), "{output}");
+
+    let output = success(run(&["list", "--day", "all"]));
+
+    assert!(output.contains("2025 day 1 parts 1+2 [default] (selected default)\n"));
+    assert!(output.contains("2025 day 2 parts 1+2 [fused] (selected default)\n"));
+    assert!(output.contains("2025 day 2 part 1 [simple]\n"));
+    assert!(output.contains("2025 day 3 part 1 [default] (selected default)\n"));
+    assert!(output.contains("2025 day 3 parts 1+2 [fused] (selected default for part 2)\n"));
+
+    // Narrowed to one part, a default for both parts keeps the plain marker.
+    let output = success(run(&["list", "--day", "1", "--part", "1"]));
+
+    assert!(
+        output.contains("2025 day 1 parts 1+2 [default] (selected default)\n"),
+        "{output}"
+    );
+
+    // The fused variant runs once and is compared with each separate part.
+    let output = run(&["run", "-d", "2", "--solution", "all", "--format", "json"]);
+    let value = report(&output);
+    let rows: Vec<_> = value["results"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| {
+            (
+                r["part"].as_u64().unwrap(),
+                r["variant"].as_str().unwrap(),
+                r["combined"].as_bool().unwrap(),
+                r["answer"].as_str().unwrap(),
+            )
+        })
+        .collect();
+
+    assert!(!output.status.success());
+    assert_eq!(value["outcome"], "disagreement");
+    assert_eq!(
+        rows,
+        [
+            (1, "fused", true, "5"),
+            (2, "fused", true, "hello"),
+            (1, "simple", false, "5"),
+            (2, "simple", false, "HELLO"),
+        ]
+    );
+    assert_eq!(value["results"][1]["solver_ns"], 0);
+    assert_eq!(value["results"][1]["generator_ns"], 0);
+    assert_eq!(
+        value["disagreements"],
+        serde_json::json!([{"day": 2, "part": 2, "variants": [
+            {"variant": "fused", "answer": "hello"},
+            {"variant": "simple", "answer": "HELLO"},
+        ]}])
+    );
+
+    let output = success(run(&[
+        "bench",
+        "-d",
+        "2",
+        "--smoke",
+        "--family",
+        "solver,end-to-end",
+    ]));
+
+    assert!(
+        output.contains("Smoke: solver/day2/both/fused\n"),
+        "{output}"
+    );
+    assert!(
+        output.contains("Smoke: end-to-end/day2/both/fused\n"),
+        "{output}"
+    );
+    assert!(
+        output.contains("Smoke: solver/day2/part1/simple\n"),
+        "{output}"
+    );
+
+    fs::write(
+        consumer.join("src/lib.rs"),
+        r#"
+#[aoc_harness::aoc(day1, both)]
+fn solve(_: &str) -> Result<(u8, u8), std::io::Error> { Err(std::io::Error::other("boom")) }
+aoc_harness::aoc_lib! { year = 2025 }
+"#,
+    )
+    .unwrap();
+    let output = run(&["run", "-d", "1", "--format", "json"]);
+    let value = report(&output);
+
+    assert!(!output.status.success());
+    assert_eq!(value["failure"]["part"], 1);
+    assert_eq!(value["failure"]["combined"], true);
+    assert_eq!(value["failure"]["phase"], "solver");
+    assert!(
+        value["failure"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("day 1 parts 1+2 [default] solver: boom"),
+        "{value}"
+    );
 }
 
 #[test]
