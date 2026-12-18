@@ -1308,8 +1308,11 @@ impl Registry {
 
     fn listing(&self, options: &Options) -> Result<Vec<String>, Error> {
         let selected = self.select(options, true)?;
+        // Without `--part`, so a solver answering both parts is marked by
+        // every part it is the default for.
         let defaults_options = Options {
             solution: None,
+            part: None,
             ..options.clone()
         };
         let defaults = self.select(&defaults_options, false)?;
@@ -1323,7 +1326,7 @@ impl Registry {
                     .map(|s| s.parts);
                 let marker = match default {
                     None => String::new(),
-                    Some(parts) if !selected.combined() || parts == selected.parts => {
+                    Some(parts) if !selected.combined() || parts.len() == 2 => {
                         " (selected default)".into()
                     }
                     Some(parts) => format!(" (selected default for part {})", parts[0]),

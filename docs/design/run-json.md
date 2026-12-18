@@ -27,7 +27,8 @@ Each year's report:
 - Include the event year and an ordered result for each completed implementation.
   Each result identifies the day, part, and variant and includes the displayed
   answer as a string. Preserve whitespace and line breaks, including in answers
-  that look like numbers.
+  that look like numbers. A solver for both parts has one result per reported
+  part; see [Solve both parts with one solver](both-parts.md#reports).
 - Report per-result generator and solver durations and run totals in integer
   nanoseconds. Format each answer once, as soon as its solver finishes, and
   leave that time out of the full-run total. Serialize the report after the

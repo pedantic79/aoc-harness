@@ -176,7 +176,7 @@ for each part. When it is the default for both parts, `run` calls it once:
 
 ```text
 Day 1 - Part 1: 7
-Day 1 - Part 2: 4
+Day 1 - Part 2: 1
         generator: 8µs,
         runner (parts 1+2): 300ns
 ```

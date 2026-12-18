@@ -734,12 +734,14 @@ pub fn aoc(args: TokenStream, item: TokenStream) -> TokenStream {
         let solver_label = format!("solver/{label}");
         let end_label = format!("end-to-end/{label}");
         // A `both` solver's tuple splits into its two answers, with any type
-        // error reported at the return type.
+        // error reported at the return type. Resolving at the call site keeps
+        // lints on user code from firing on the generated path.
         let answers = if reg.combined() {
             let span = match &function.sig.output {
                 ReturnType::Type(_, ty) => syn::spanned::Spanned::span(ty),
                 ReturnType::Default => proc_macro2::Span::call_site(),
             };
+            let span = span.resolved_at(proc_macro2::Span::call_site());
             quote::quote_spanned!(span=> crate::__aoc_runtime::Both::answers(answer))
         } else {
             quote!(::std::vec![
@@ -1628,7 +1630,7 @@ fn expand_entry(input: TokenStream, executable: bool) -> TokenStream {
                         format!("duplicate {kind} identity: {}", label(index))
                     } else {
                         format!(
-                            "duplicate solution identity: {} and {} share a part and a name; `both` uses its name in part 1 and part 2, so name or remove one",
+                            "duplicate solution identity: {} and {} share a part and a name; `both` uses its name in part 1 and part 2, so give one a different name or remove it",
                             label(index),
                             label(other)
                         )
