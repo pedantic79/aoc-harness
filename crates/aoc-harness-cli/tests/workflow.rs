@@ -255,6 +255,9 @@ fn installed_library_workflow() {
     );
     let before = snapshot(&consumer);
 
+    // Installing into the shared target directory would replace the CLI binary
+    // while parallel tests start it.
+    let install_target = target.join("workflow-install");
     let install = invoke(
         "cargo",
         root,
@@ -267,7 +270,7 @@ fn installed_library_workflow() {
             "--debug",
             "--offline",
         ],
-        &target,
+        &install_target,
         &installed,
     );
     success(install);

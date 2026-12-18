@@ -40,8 +40,9 @@ fn parse<'a>(raw: &'a str) -> std::option::Option<Owner<'a>> {
     })
 }
 
+// Several functions here share names with local variables of the generated code.
 #[aoc(day1, part1, input = "borrow")]
-fn shared<'a>(lines: &[&'a str]) -> Option<usize> {
+fn input<'a>(lines: &[&'a str]) -> Option<usize> {
     if lines.first() == Some(&"no solver value") {
         return None;
     }
@@ -49,7 +50,7 @@ fn shared<'a>(lines: &[&'a str]) -> Option<usize> {
 }
 
 #[aoc(day1, part1, interior, input = "borrow", bench_input = "fresh")]
-fn interior(visited: &Cell<bool>) -> Option<usize> {
+fn b(visited: &Cell<bool>) -> Option<usize> {
     assert!(
         !visited.replace(true),
         "shared projection reused mutated state"
@@ -65,7 +66,7 @@ fn mutable<'a>(lines: &mut [&'a str]) -> Option<usize> {
 }
 
 #[aoc(day1, part2, owned)]
-fn owned(owner: Owner<'_>) -> Option<usize> {
+fn start(owner: Owner<'_>) -> Option<usize> {
     Some(owner.lines.len())
 }
 
@@ -84,7 +85,7 @@ fn deliberately_optional(value: &Option<&str>) -> usize {
 }
 
 #[aoc_generator(day3)]
-fn one_layer(raw: &str) -> Result<Option<&str>, io::Error> {
+fn raw(raw: &str) -> Result<Option<&str>, io::Error> {
     Ok(Some(raw))
 }
 
@@ -105,7 +106,7 @@ mod display_wrapper {
     }
 
     #[aoc(day4, part1, output = "value")]
-    fn literal(raw: &str) -> Option<usize> {
+    fn c(raw: &str) -> Option<usize> {
         Option(raw.len())
     }
 }

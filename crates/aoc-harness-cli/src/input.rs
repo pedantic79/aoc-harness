@@ -700,12 +700,9 @@ mod http_tests {
 
     #[test]
     fn transport_timeout_is_safe_and_does_not_publish_an_input() {
+        // Never accepts, so every request times out waiting for a response.
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let endpoint = format!("http://{}", listener.local_addr().unwrap());
-        let server = thread::spawn(move || {
-            let (_stream, _) = listener.accept().unwrap();
-            thread::sleep(Duration::from_millis(100));
-        });
         let client = Client::builder()
             .redirect(Policy::none())
             .no_proxy()
@@ -722,7 +719,6 @@ mod http_tests {
         };
 
         let error = transport.fetch(2025, 1, &session).unwrap_err();
-        server.join().unwrap();
 
         assert!(error.message.contains("timed out"));
         assert!(!error.message.contains("abcdef"));

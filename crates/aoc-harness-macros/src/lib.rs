@@ -276,6 +276,13 @@ fn hidden(item: TokenStream) -> TokenStream {
     }
 }
 
+/// The path that calls a registered function from its adapter. Unlike a bare
+/// name, a path never resolves to a local variable of the generated code, so
+/// functions may share those names, such as `input` or `start`.
+fn registered(function: &syn::Ident) -> Tokens {
+    quote!(self::#function)
+}
+
 fn argument(function: &ItemFn) -> syn::Result<&Type> {
     if function.sig.asyncness.is_some()
         || function.sig.unsafety.is_some()
@@ -556,7 +563,8 @@ pub fn aoc_generator(args: TokenStream, item: TokenStream) -> TokenStream {
         } else {
             quote!(raw)
         };
-        let call = quote!(#name(#input));
+        let target = registered(name);
+        let call = quote!(#target(#input));
         let body = converted(&call, fallible, &reg, "generator")
             .unwrap_or_else(|| quote!(::std::result::Result::Ok(#call)));
         let label = format!("generator/{}", reg.label());
@@ -699,7 +707,8 @@ pub fn aoc(args: TokenStream, item: TokenStream) -> TokenStream {
         let hide = hidden_from_rust_analyzer();
         let selected = quote!(<crate::#alias<#year> as crate::__aoc_runtime::Select>);
         let argument = invocation(arg, &reg, false, &function.sig.generics)?;
-        let call = quote!(#name(::std::hint::black_box(#argument)));
+        let target = registered(name);
+        let call = quote!(#target(::std::hint::black_box(#argument)));
         let panic = quote!(.unwrap_or_else(|e| panic!("{e}")));
 
         // Immutable solvers borrow the day's shared input. Others take it when
@@ -721,7 +730,7 @@ pub fn aoc(args: TokenStream, item: TokenStream) -> TokenStream {
             quote!(crate::__aoc_runtime::Shared::take(__aoc_cache, #generate, __aoc_last))
         };
         let shared_argument = invocation(arg, &reg, borrows, &function.sig.generics)?;
-        let shared_call = quote!(#name(::std::hint::black_box(#shared_argument)));
+        let shared_call = quote!(#target(::std::hint::black_box(#shared_argument)));
         let solve = checked(shared_call.clone(), fallible, &reg, "solver", quote!(?));
         let timed_solve = checked(
             shared_call,
@@ -756,7 +765,7 @@ pub fn aoc(args: TokenStream, item: TokenStream) -> TokenStream {
             Type::Reference(r) if r.mutability.is_some() || reg.fresh => {
                 let invoke = invocation(arg, &reg, true, &function.sig.generics)?;
                 let solve = checked(
-                    quote!(#name(::std::hint::black_box(#invoke))),
+                    quote!(#target(::std::hint::black_box(#invoke))),
                     fallible,
                     &reg,
                     "solver",
