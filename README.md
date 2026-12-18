@@ -47,7 +47,7 @@ macros through `aoc_harness` in your solution code.
 
 ```toml
 [dependencies]
-aoc-harness = "0.8.0"
+aoc-harness = "0.8.1"
 ```
 
 Replace `src/lib.rs` with your day modules and event year:

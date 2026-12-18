@@ -19,7 +19,7 @@ runtime and re-exports `aoc`, `aoc_generator`, `aoc_lib`, and `aoc_main` from
 
 ```toml
 [dependencies]
-aoc-harness = "0.8.0"
+aoc-harness = "0.8.1"
 ```
 
 ```rust,ignore
